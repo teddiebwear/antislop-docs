@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { AnalysisResult, FigureItem, ReferenceItem } from '../types/thesis';
+import { AnalysisResult, DocumentType, FigureItem, ReferenceItem } from '../types/thesis';
 import { AnalyzePayload } from '../engine/analyzer';
 
 export function useThesisAnalyzer(
   chapterId: string,
   chapterTitle: string,
+  documentType: DocumentType,
   plainText: string,
   references: ReferenceItem[],
   figures: FigureItem[],
@@ -40,6 +41,7 @@ export function useThesisAnalyzer(
       const payload: AnalyzePayload = {
         chapterId,
         chapterTitle,
+        documentType,
         plainText,
         references,
         figures,
@@ -53,6 +55,7 @@ export function useThesisAnalyzer(
   }, [
     chapterId,
     chapterTitle,
+    documentType,
     plainText,
     references,
     figures,

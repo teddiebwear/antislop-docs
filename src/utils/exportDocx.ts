@@ -231,7 +231,9 @@ async function htmlToDocxBlocks(
     italics = false,
     underline = false,
     superScript = false,
-    subScript = false
+    subScript = false,
+    strike = false,
+    highlight = false
   ): TextRun[] => {
     const runs: TextRun[] = [];
     el.childNodes.forEach((child) => {
@@ -255,11 +257,17 @@ async function htmlToDocxBlocks(
               underline: underline ? {} : undefined,
               superScript: superScript || undefined,
               subScript: subScript || undefined,
+              strike: strike || undefined,
+              highlight: highlight ? 'yellow' : undefined,
             })
           );
         }
       } else if (child.nodeType === Node.ELEMENT_NODE) {
         const tag = (child as HTMLElement).tagName.toLowerCase();
+        if (tag === 'br') {
+          runs.push(new TextRun({ break: 1 }));
+          return;
+        }
         runs.push(
           ...extractRuns(
             child,
@@ -267,7 +275,9 @@ async function htmlToDocxBlocks(
             italics || tag === 'em' || tag === 'i',
             underline || tag === 'u',
             superScript || tag === 'sup',
-            subScript || tag === 'sub'
+            subScript || tag === 'sub',
+            strike || tag === 's' || tag === 'del',
+            highlight || tag === 'mark'
           )
         );
       }
@@ -285,6 +295,67 @@ async function htmlToDocxBlocks(
       const fig = figMap.get(embedMatch[1])!;
       embeddedFigureIds.add(fig.id);
       blocks.push(...(await buildSingleFigureBlocks(fig, font, sizeHalfPt)));
+      continue;
+    }
+
+    if (tag === 'table') {
+      const htmlRows = Array.from(node.querySelectorAll('tr'));
+      if (htmlRows.length > 0) {
+        const docxRows = htmlRows.map((tr) => {
+          const cells = Array.from(tr.children).filter(
+            (c) => c.tagName.toLowerCase() === 'td' || c.tagName.toLowerCase() === 'th'
+          );
+          const isHeaderRow = cells.some((c) => c.tagName.toLowerCase() === 'th');
+          return new TableRow({
+            tableHeader: isHeaderRow,
+            children: cells.map(
+              (cell) =>
+                new TableCell({
+                  shading: cell.tagName.toLowerCase() === 'th' ? { fill: 'F3F4F6' } : undefined,
+                  children: [
+                    new Paragraph({
+                      spacing: { after: 40 },
+                      children: extractRuns(
+                        cell,
+                        cell.tagName.toLowerCase() === 'th',
+                        false,
+                        false
+                      ),
+                    }),
+                  ],
+                })
+            ),
+          });
+        });
+
+        blocks.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: docxRows,
+            borders: {
+              top: { style: BorderStyle.SINGLE, size: 4, color: '333333' },
+              bottom: { style: BorderStyle.SINGLE, size: 4, color: '333333' },
+              left: { style: BorderStyle.SINGLE, size: 2, color: 'CCCCCC' },
+              right: { style: BorderStyle.SINGLE, size: 2, color: 'CCCCCC' },
+              insideHorizontal: { style: BorderStyle.SINGLE, size: 2, color: 'DDDDDD' },
+              insideVertical: { style: BorderStyle.SINGLE, size: 2, color: 'DDDDDD' },
+            },
+          }),
+          new Paragraph({ spacing: { after: 120 } })
+        );
+      }
+      continue;
+    }
+
+    if (tag === 'hr') {
+      blocks.push(
+        new Paragraph({
+          border: {
+            bottom: { style: BorderStyle.SINGLE, size: 6, color: '888888' },
+          },
+          spacing: { before: 120, after: 120 },
+        })
+      );
       continue;
     }
 
@@ -386,7 +457,14 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 400, after: 200 },
-      children: [new TextRun({ text: 'SKRIPSI', font, size: 28, bold: true })],
+      children: [
+        new TextRun({
+          text: (metadata.documentLabel || 'DOKUMEN').toUpperCase(),
+          font,
+          size: 28,
+          bold: true,
+        }),
+      ],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -490,31 +568,33 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
     );
   }
 
-  // Auto-generated Word TableOfContents (auto-updates page numbers in Microsoft Word / LibreOffice)
-  frontChildren.push(
-    ...(frontChildren.length > 0 ? [new Paragraph({ children: [new PageBreak()] })] : []),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 200 },
-      children: [new TextRun({ text: 'DAFTAR ISI', font, size: 28, bold: true })],
-    }),
-    new TableOfContents('Daftar Isi', {
-      hyperlink: true,
-      headingStyleRange: '1-3',
-    }),
-    new Paragraph({
-      spacing: { before: 120, after: 120 },
-      children: [
-        new TextRun({
-          text: '(Klik kanan → Update Field di Microsoft Word / LibreOffice untuk memperbarui nomor halaman otomatis)',
-          font,
-          size: 18,
-          italics: true,
-          color: '666666',
-        }),
-      ],
-    })
-  );
+  // Auto-generated Word TableOfContents (only if includeToc is enabled)
+  if (metadata.includeToc) {
+    frontChildren.push(
+      ...(frontChildren.length > 0 ? [new Paragraph({ children: [new PageBreak()] })] : []),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 200 },
+        children: [new TextRun({ text: 'DAFTAR ISI', font, size: 28, bold: true })],
+      }),
+      new TableOfContents('Daftar Isi', {
+        hyperlink: true,
+        headingStyleRange: '1-3',
+      }),
+      new Paragraph({
+        spacing: { before: 120, after: 120 },
+        children: [
+          new TextRun({
+            text: '(Klik kanan → Update Field di Microsoft Word / LibreOffice untuk memperbarui nomor halaman otomatis)',
+            font,
+            size: 18,
+            italics: true,
+            color: '666666',
+          }),
+        ],
+      })
+    );
+  }
 
   // Auto-generated DAFTAR GAMBAR
   if (onlyFigures.length > 0) {
@@ -585,30 +665,32 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
     }
   }
 
-  // DAFTAR PUSTAKA
-  bodyChildren.push(
-    new Paragraph({ children: [new PageBreak()] }),
-    new Paragraph({
-      heading: HeadingLevel.HEADING_1,
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 280 },
-      children: [new TextRun({ text: 'DAFTAR PUSTAKA', font, size: 28, bold: true })],
-    })
-  );
-
-  const sortedRefs = orderReferencesForStyle(references, metadata.citationStyle, citedOrder);
-
-  sortedRefs.forEach((ref, idx) => {
-    const formatted = formatReferenceEntry(ref, metadata.citationStyle, idx);
+  // DAFTAR PUSTAKA (only if includeBibliography is enabled and references exist)
+  if (metadata.includeBibliography && references.length > 0) {
     bodyChildren.push(
+      new Paragraph({ children: [new PageBreak()] }),
       new Paragraph({
-        alignment: AlignmentType.JUSTIFIED,
-        indent: { left: cmToTwip(1.25), hanging: cmToTwip(1.25) },
-        spacing: { after: 120, line: lineTwip },
-        children: [new TextRun({ text: formatted, font, size: sizeHalfPt })],
+        heading: HeadingLevel.HEADING_1,
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 280 },
+        children: [new TextRun({ text: 'DAFTAR PUSTAKA', font, size: 28, bold: true })],
       })
     );
-  });
+
+    const sortedRefs = orderReferencesForStyle(references, metadata.citationStyle, citedOrder);
+
+    sortedRefs.forEach((ref, idx) => {
+      const formatted = formatReferenceEntry(ref, metadata.citationStyle, idx);
+      bodyChildren.push(
+        new Paragraph({
+          alignment: AlignmentType.JUSTIFIED,
+          indent: { left: cmToTwip(1.25), hanging: cmToTwip(1.25) },
+          spacing: { after: 120, line: lineTwip },
+          children: [new TextRun({ text: formatted, font, size: sizeHalfPt })],
+        })
+      );
+    });
+  }
 
   const makePageFooter = () =>
     new Footer({
@@ -626,42 +708,48 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
       ],
     });
 
+  const sections = [];
+  if (metadata.includeCover) {
+    sections.push({
+      properties: { page: pageConfig },
+      children: coverChildren,
+    });
+  }
+  if (frontChildren.length > 0) {
+    sections.push({
+      properties: {
+        page: {
+          ...pageConfig,
+          pageNumbers: { start: 1, formatType: NumberFormat.LOWER_ROMAN },
+        },
+      },
+      footers: { default: makePageFooter() },
+      children: frontChildren,
+    });
+  }
+  sections.push({
+    properties: {
+      page: {
+        ...pageConfig,
+        pageNumbers: { start: 1, formatType: NumberFormat.DECIMAL },
+      },
+    },
+    footers: { default: makePageFooter() },
+    children: bodyChildren,
+  });
+
   const docxDoc = new Document({
     features: {
       updateFields: true,
     },
-    sections: [
-      {
-        properties: { page: pageConfig },
-        children: coverChildren,
-      },
-      {
-        properties: {
-          page: {
-            ...pageConfig,
-            pageNumbers: { start: 1, formatType: NumberFormat.LOWER_ROMAN },
-          },
-        },
-        footers: { default: makePageFooter() },
-        children: frontChildren,
-      },
-      {
-        properties: {
-          page: {
-            ...pageConfig,
-            pageNumbers: { start: 1, formatType: NumberFormat.DECIMAL },
-          },
-        },
-        footers: { default: makePageFooter() },
-        children: bodyChildren,
-      },
-    ],
+    sections,
   });
 
   const blob = await Packer.toBlob(docxDoc);
-  const safeName = metadata.author
+  const safeName = (metadata.title || metadata.author || 'dokumen')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-  saveAs(blob, `skripsi-${safeName || 'antislop'}.docx`);
+    .replace(/^-|-$/g, '')
+    .slice(0, 48);
+  saveAs(blob, `${metadata.documentType || 'dokumen'}-${safeName || 'antislop'}.docx`);
 }

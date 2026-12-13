@@ -4,21 +4,28 @@ import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
 import Placeholder from '@tiptap/extension-placeholder';
 import TextAlign from '@tiptap/extension-text-align';
+import Table from '@tiptap/extension-table';
+import TableRow from '@tiptap/extension-table-row';
+import TableHeader from '@tiptap/extension-table-header';
+import TableCell from '@tiptap/extension-table-cell';
 import {
   Bold,
   Italic,
   Underline as UnderlineIcon,
-  Heading2,
-  Heading3,
+  Strikethrough,
+  Highlighter,
+  RemoveFormatting,
   List,
   ListOrdered,
   Quote,
+  Minus,
   Undo2,
   Redo2,
   BookMarked,
   AlignLeft,
   AlignJustify,
   AlignCenter,
+  AlignRight,
   Image as ImageIcon,
   Superscript,
   Subscript,
@@ -27,18 +34,36 @@ import {
   ChevronUp,
   ChevronDown,
   Replace,
+  ZoomIn,
+  ZoomOut,
+  Table as TableIcon,
+  Copy,
+  Check,
+  FileUp,
 } from 'lucide-react';
-import { Chapter, DiagnosticItem, ReferenceItem } from '../types/thesis';
+import {
+  AddonId,
+  Chapter,
+  DiagnosticItem,
+  ReferenceItem,
+  ThesisMetadata,
+} from '../types/thesis';
 import { NumberedFigure } from '../utils/figures';
+import { DOCUMENT_TYPE_REGISTRY } from '../engine/detector';
 import {
   DiagnosticHighlight,
   diagnosticPluginKey,
   extractTextWithPosMap,
 } from '../editor/DiagnosticHighlight';
-import { SubscriptMark, SuperscriptMark } from '../editor/AcademicMarks';
+import {
+  SubscriptMark,
+  SuperscriptMark,
+  TextHighlightMark,
+} from '../editor/AcademicMarks';
 
 export interface EditorHandle {
   applyFix: (diag: DiagnosticItem) => void;
+  applyAllFixes: (diags: DiagnosticItem[]) => number;
   focusDiagnostic: (diag: DiagnosticItem) => void;
   insertCitation: (refKey: string) => void;
   insertRawText: (text: string) => void;
@@ -46,7 +71,10 @@ export interface EditorHandle {
 }
 
 interface ThesisEditorProps {
+  projectId: string;
   chapter: Chapter;
+  metadata: ThesisMetadata;
+  enabledAddons: AddonId[];
   diagnostics: DiagnosticItem[];
   activeDiagnosticId: string | null;
   enabledCategories: Record<string, boolean>;
@@ -54,9 +82,11 @@ interface ThesisEditorProps {
   references: ReferenceItem[];
   numberedFigures: NumberedFigure[];
   onChangeContent: (html: string, plainText: string) => void;
+  onUpdateMetadata: (patch: Partial<ThesisMetadata>) => void;
   onSelectDiagnostic: (id: string) => void;
   onOpenCitationPicker: () => void;
   onOpenFigurePicker: () => void;
+  onDropDocumentFile: (file: File) => void;
   editorHandleRef: React.MutableRefObject<EditorHandle | null>;
 }
 
@@ -68,7 +98,10 @@ interface AutocompleteState {
 }
 
 export const ThesisEditor: React.FC<ThesisEditorProps> = ({
+  projectId,
   chapter,
+  metadata,
+  enabledAddons,
   diagnostics,
   activeDiagnosticId,
   enabledCategories,
@@ -76,12 +109,19 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
   references,
   numberedFigures,
   onChangeContent,
+  onUpdateMetadata,
   onSelectDiagnostic,
   onOpenCitationPicker,
   onOpenFigurePicker,
+  onDropDocumentFile,
   editorHandleRef,
 }) => {
-  const lastChapterIdRef = useRef<string>(chapter.id);
+  const lastSyncKeyRef = useRef<string>(`${projectId}::${chapter.id}`);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [copiedClean, setCopiedClean] = useState(false);
+
+  // LibreOffice-style zoom
+  const [zoomPct, setZoomPct] = useState(100);
 
   // Find & Replace state
   const [showFindBar, setShowFindBar] = useState(false);
@@ -102,12 +142,17 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
       Underline,
       SuperscriptMark,
       SubscriptMark,
+      TextHighlightMark,
+      Table.configure({ resizable: false }),
+      TableRow,
+      TableHeader,
+      TableCell,
       TextAlign.configure({
         types: ['heading', 'paragraph'],
       }),
       Placeholder.configure({
         placeholder:
-          'Mulai menulis argumen akademik Anda di sini… Ketik [@ untuk sitasi atau [[ref: untuk rujukan gambar/tabel.',
+          'Mulai menulis, tempel teks, atau impor file (.docx / .txt / .md) untuk diperiksa & diperbaiki secara otomatis…',
       }),
       DiagnosticHighlight.configure({
         onSelectDiagnostic,
@@ -128,14 +173,14 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
       const citeTrigger = textBefore.match(/\[@([A-Za-z0-9_-]*)$/);
       const figTrigger = textBefore.match(/\[\[(?:ref|embed):([A-Za-z0-9_-]*)$/);
 
-      if (citeTrigger) {
+      if (citeTrigger && enabledAddons.includes('citations')) {
         setAutocomplete({
           kind: 'citation',
           query: citeTrigger[1].toLowerCase(),
           triggerFrom: from - citeTrigger[0].length,
           triggerTo: from,
         });
-      } else if (figTrigger) {
+      } else if (figTrigger && enabledAddons.includes('media')) {
         setAutocomplete({
           kind: 'figure',
           query: figTrigger[1].toLowerCase(),
@@ -151,7 +196,10 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
   // Keyboard shortcut Ctrl+F / Ctrl+H for Find & Replace
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'h')) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'h')
+      ) {
         e.preventDefault();
         setShowFindBar(true);
         window.setTimeout(() => findInputRef.current?.focus(), 20);
@@ -164,17 +212,18 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Sync chapter switching
+  // Sync editor content whenever projectId or chapter.id changes (prevents stale cross-project overwrites)
   useEffect(() => {
     if (!editor) return;
-    if (lastChapterIdRef.current !== chapter.id) {
-      lastChapterIdRef.current = chapter.id;
+    const syncKey = `${projectId}::${chapter.id}`;
+    if (lastSyncKeyRef.current !== syncKey) {
+      lastSyncKeyRef.current = syncKey;
       editor.commands.setContent(chapter.content, false);
       const { plainText } = extractTextWithPosMap(editor.state.doc);
       onChangeContent(editor.getHTML(), plainText);
       setAutocomplete(null);
     }
-  }, [chapter.id, chapter.content, editor, onChangeContent]);
+  }, [projectId, chapter.id, chapter.content, editor, onChangeContent]);
 
   // Push diagnostic decorations into ProseMirror plugin state (muted in Zen Mode)
   useEffect(() => {
@@ -187,7 +236,7 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
     editor.view.dispatch(tr);
   }, [editor, diagnostics, activeDiagnosticId, enabledCategories, zenMode]);
 
-  // Expose imperative actions to parent
+  // Expose imperative actions to parent (including 1-click Fix All!)
   useEffect(() => {
     if (!editor) {
       editorHandleRef.current = null;
@@ -196,7 +245,7 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
 
     editorHandleRef.current = {
       applyFix(diag: DiagnosticItem) {
-        if (!diag.suggestion) return;
+        if (diag.suggestion === undefined) return;
         const { posMap } = extractTextWithPosMap(editor.state.doc);
         if (diag.start >= posMap.length) return;
         const from = posMap[diag.start];
@@ -209,6 +258,43 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
           .focus()
           .insertContentAt({ from, to }, diag.suggestion)
           .run();
+      },
+      applyAllFixes(diags: DiagnosticItem[]) {
+        const fixable = diags
+          .filter((d) => d.suggestion !== undefined && d.start >= 0 && d.end > d.start)
+          .sort((a, b) => a.start - b.start);
+        if (fixable.length === 0) return 0;
+
+        // Filter out overlapping ranges so back-to-front replacement stays exact
+        const nonOverlapping: DiagnosticItem[] = [];
+        let lastEnd = -1;
+        for (const d of fixable) {
+          if (d.start >= lastEnd) {
+            nonOverlapping.push(d);
+            lastEnd = d.end;
+          }
+        }
+
+        const { posMap } = extractTextWithPosMap(editor.state.doc);
+        let applied = 0;
+        const tr = editor.state.tr;
+
+        for (let i = nonOverlapping.length - 1; i >= 0; i--) {
+          const d = nonOverlapping[i];
+          if (d.start >= posMap.length) continue;
+          const from = posMap[d.start];
+          const endIdx = Math.min(d.end - 1, posMap.length - 1);
+          const to = posMap[endIdx] + 1;
+          if (from === undefined || to === undefined || from >= to) continue;
+          tr.insertText(d.suggestion!, from, to);
+          applied++;
+        }
+
+        if (applied > 0) {
+          editor.view.dispatch(tr);
+          editor.commands.focus();
+        }
+        return applied;
       },
       focusDiagnostic(diag: DiagnosticItem) {
         const { posMap } = extractTextWithPosMap(editor.state.doc);
@@ -279,7 +365,6 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
   const handleReplaceAll = () => {
     if (!editor || findMatches.length === 0) return;
     const chain = editor.chain().focus();
-    // Replace from back to front so earlier positions remain valid
     for (let i = findMatches.length - 1; i >= 0; i--) {
       chain.insertContentAt(findMatches[i], replaceQuery);
     }
@@ -332,7 +417,41 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
     setAutocomplete(null);
   };
 
+  // Status bar stats
+  const statusStats = useMemo(() => {
+    const text = chapter.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const words = text ? text.split(' ').filter((w) => /[A-Za-z0-9]/.test(w)).length : 0;
+    const chars = text.length;
+    const readMin = Math.max(1, Math.ceil(words / 200));
+    return { words, chars, readMin };
+  }, [chapter.content]);
+
   if (!editor) return null;
+
+  const currentHeadingValue = editor.isActive('heading', { level: 1 })
+    ? 'h1'
+    : editor.isActive('heading', { level: 2 })
+      ? 'h2'
+      : editor.isActive('heading', { level: 3 })
+        ? 'h3'
+        : 'p';
+
+  const handleStyleSelect = (val: string) => {
+    if (val === 'p') editor.chain().focus().setParagraph().run();
+    else if (val === 'h1') editor.chain().focus().setHeading({ level: 1 }).run();
+    else if (val === 'h2') editor.chain().focus().setHeading({ level: 2 }).run();
+    else if (val === 'h3') editor.chain().focus().setHeading({ level: 3 }).run();
+  };
+
+  const docTypeInfo = DOCUMENT_TYPE_REGISTRY[metadata.documentType] ?? DOCUMENT_TYPE_REGISTRY.umum;
+  const paperFontFamily =
+    metadata.fontFamily === 'Times New Roman'
+      ? "'Newsreader', 'Times New Roman', Georgia, serif"
+      : metadata.fontFamily === 'Georgia'
+        ? "Georgia, 'Newsreader', serif"
+        : metadata.fontFamily === 'Calibri'
+          ? "Calibri, 'Inter', system-ui, sans-serif"
+          : "Arial, 'Inter', system-ui, sans-serif";
 
   const ToolBtn = ({
     active,
@@ -359,130 +478,270 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
     </button>
   );
 
+  const handleCopyCleanText = async () => {
+    if (!editor) return;
+    const { plainText } = extractTextWithPosMap(editor.state.doc);
+    try {
+      await navigator.clipboard.writeText(plainText);
+      setCopiedClean(true);
+      window.setTimeout(() => setCopiedClean(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   return (
-    <div className="flex flex-col h-full min-h-0 relative">
-      {/* Formatting Toolbar (hidden in Zen Mode) */}
+    <div
+      className="flex flex-col h-full min-h-0 relative"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDraggingFile) setIsDraggingFile(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingFile(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDraggingFile(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file && /\.(docx|txt|md)$/i.test(file.name)) {
+          onDropDocumentFile(file);
+        }
+      }}
+    >
+      {/* Drag-and-Drop File Overlay */}
+      {isDraggingFile && (
+        <div className="no-print absolute inset-0 z-40 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none">
+          <div className="bg-white rounded-2xl border-2 border-dashed border-amber-500 px-8 py-6 text-center shadow-2xl">
+            <FileUp className="w-8 h-8 text-amber-600 mx-auto mb-2" />
+            <div className="text-sm font-bold text-stone-900">
+              Lepaskan file untuk diperiksa & diperbaiki
+            </div>
+            <div className="text-xs text-stone-500 mt-1">
+              Mendukung .docx, .txt, dan .md (Auto-Detect format otomatis)
+            </div>
+          </div>
+        </div>
+      )}
+      {/* LibreOffice-style Focused Formatting Toolbar (hidden in Zen Mode) */}
       {!zenMode && (
-        <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-2 bg-[#F8F7F3]/95 backdrop-blur border-b border-stone-200/90">
+        <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-2 px-3 py-1.5 bg-[#F8F7F3]/95 backdrop-blur border-b border-stone-200/90 flex-wrap">
           <div className="flex items-center gap-0.5 flex-wrap">
+            {/* Paragraph Style Selector */}
+            <select
+              value={currentHeadingValue}
+              onChange={(e) => handleStyleSelect(e.target.value)}
+              title="Gaya Paragraf"
+              className="text-[11px] font-medium px-2 py-1 rounded-md border border-stone-200 bg-white text-stone-700 mr-1 focus:outline-none"
+            >
+              <option value="p">Paragraf</option>
+              <option value="h1">Judul 1</option>
+              <option value="h2">Judul 2</option>
+              <option value="h3">Judul 3</option>
+            </select>
+
+            {/* Font Family & Size */}
+            <select
+              value={metadata.fontFamily}
+              onChange={(e) =>
+                onUpdateMetadata({
+                  fontFamily: e.target.value as ThesisMetadata['fontFamily'],
+                })
+              }
+              title="Jenis Huruf Dokumen"
+              className="hidden sm:inline-block text-[11px] px-1.5 py-1 rounded-md border border-stone-200 bg-white text-stone-700 mr-1 focus:outline-none"
+            >
+              <option value="Times New Roman">Times New Roman</option>
+              <option value="Georgia">Georgia</option>
+              <option value="Calibri">Calibri</option>
+              <option value="Arial">Arial</option>
+            </select>
+
+            <select
+              value={metadata.fontSizePt}
+              onChange={(e) => onUpdateMetadata({ fontSizePt: Number(e.target.value) })}
+              title="Ukuran Huruf (pt)"
+              className="hidden sm:inline-block text-[11px] font-mono px-1.5 py-1 rounded-md border border-stone-200 bg-white text-stone-700 mr-1 focus:outline-none"
+            >
+              <option value={10}>10pt</option>
+              <option value={11}>11pt</option>
+              <option value={12}>12pt</option>
+              <option value={13}>13pt</option>
+              <option value={14}>14pt</option>
+            </select>
+
+            <div className="w-px h-4 bg-stone-300 mx-1" />
+
             <ToolBtn
               active={editor.isActive('bold')}
               onClick={() => editor.chain().focus().toggleBold().run()}
               title="Tebal (Ctrl+B)"
             >
-              <Bold className="w-4 h-4" />
+              <Bold className="w-3.5 h-3.5" />
             </ToolBtn>
             <ToolBtn
               active={editor.isActive('italic')}
               onClick={() => editor.chain().focus().toggleItalic().run()}
               title="Miring (Ctrl+I)"
             >
-              <Italic className="w-4 h-4" />
+              <Italic className="w-3.5 h-3.5" />
             </ToolBtn>
             <ToolBtn
               active={editor.isActive('underline')}
               onClick={() => editor.chain().focus().toggleUnderline().run()}
               title="Garis Bawah (Ctrl+U)"
             >
-              <UnderlineIcon className="w-4 h-4" />
+              <UnderlineIcon className="w-3.5 h-3.5" />
+            </ToolBtn>
+            <ToolBtn
+              active={editor.isActive('strike')}
+              onClick={() => editor.chain().focus().toggleStrike().run()}
+              title="Coret (Strikethrough)"
+            >
+              <Strikethrough className="w-3.5 h-3.5" />
+            </ToolBtn>
+            <ToolBtn
+              active={editor.isActive('textHighlight')}
+              onClick={() => editor.chain().focus().toggleTextHighlight().run()}
+              title="Sorot / Stabilo"
+            >
+              <Highlighter className="w-3.5 h-3.5" />
             </ToolBtn>
             <ToolBtn
               active={editor.isActive('superscript')}
               onClick={() => editor.chain().focus().toggleSuperscript().run()}
               title="Pangkat Atas (Superscript)"
             >
-              <Superscript className="w-4 h-4" />
+              <Superscript className="w-3.5 h-3.5" />
             </ToolBtn>
             <ToolBtn
               active={editor.isActive('subscript')}
               onClick={() => editor.chain().focus().toggleSubscript().run()}
               title="Indeks Bawah (Subscript)"
             >
-              <Subscript className="w-4 h-4" />
-            </ToolBtn>
-
-            <div className="w-px h-4 bg-stone-300 mx-1.5" />
-
-            <ToolBtn
-              active={editor.isActive('heading', { level: 2 })}
-              onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-              title="Subbab (Heading 2)"
-            >
-              <Heading2 className="w-4 h-4" />
+              <Subscript className="w-3.5 h-3.5" />
             </ToolBtn>
             <ToolBtn
-              active={editor.isActive('heading', { level: 3 })}
-              onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
-              title="Sub-subbab (Heading 3)"
+              onClick={() => editor.chain().focus().unsetAllMarks().clearNodes().run()}
+              title="Bersihkan Format"
             >
-              <Heading3 className="w-4 h-4" />
+              <RemoveFormatting className="w-3.5 h-3.5" />
             </ToolBtn>
 
-            <div className="w-px h-4 bg-stone-300 mx-1.5" />
+            <div className="w-px h-4 bg-stone-300 mx-1" />
 
-            <ToolBtn
-              active={editor.isActive('bulletList')}
-              onClick={() => editor.chain().focus().toggleBulletList().run()}
-              title="Daftar Poin"
-            >
-              <List className="w-4 h-4" />
-            </ToolBtn>
-            <ToolBtn
-              active={editor.isActive('orderedList')}
-              onClick={() => editor.chain().focus().toggleOrderedList().run()}
-              title="Daftar Bernomor"
-            >
-              <ListOrdered className="w-4 h-4" />
-            </ToolBtn>
-            <ToolBtn
-              active={editor.isActive('blockquote')}
-              onClick={() => editor.chain().focus().toggleBlockquote().run()}
-              title="Kutipan Blok"
-            >
-              <Quote className="w-4 h-4" />
-            </ToolBtn>
-
-            <div className="w-px h-4 bg-stone-300 mx-1.5" />
-
-            <ToolBtn
-              active={editor.isActive({ textAlign: 'justify' })}
-              onClick={() => editor.chain().focus().setTextAlign('justify').run()}
-              title="Rata Kiri-Kanan (Justify)"
-            >
-              <AlignJustify className="w-4 h-4" />
-            </ToolBtn>
             <ToolBtn
               active={editor.isActive({ textAlign: 'left' })}
               onClick={() => editor.chain().focus().setTextAlign('left').run()}
               title="Rata Kiri"
             >
-              <AlignLeft className="w-4 h-4" />
+              <AlignLeft className="w-3.5 h-3.5" />
             </ToolBtn>
             <ToolBtn
               active={editor.isActive({ textAlign: 'center' })}
               onClick={() => editor.chain().focus().setTextAlign('center').run()}
               title="Rata Tengah"
             >
-              <AlignCenter className="w-4 h-4" />
+              <AlignCenter className="w-3.5 h-3.5" />
+            </ToolBtn>
+            <ToolBtn
+              active={editor.isActive({ textAlign: 'right' })}
+              onClick={() => editor.chain().focus().setTextAlign('right').run()}
+              title="Rata Kanan"
+            >
+              <AlignRight className="w-3.5 h-3.5" />
+            </ToolBtn>
+            <ToolBtn
+              active={editor.isActive({ textAlign: 'justify' })}
+              onClick={() => editor.chain().focus().setTextAlign('justify').run()}
+              title="Rata Kiri-Kanan (Justify)"
+            >
+              <AlignJustify className="w-3.5 h-3.5" />
             </ToolBtn>
 
-            <div className="w-px h-4 bg-stone-300 mx-1.5" />
+            <div className="w-px h-4 bg-stone-300 mx-1" />
+
+            <ToolBtn
+              active={editor.isActive('bulletList')}
+              onClick={() => editor.chain().focus().toggleBulletList().run()}
+              title="Daftar Poin"
+            >
+              <List className="w-3.5 h-3.5" />
+            </ToolBtn>
+            <ToolBtn
+              active={editor.isActive('orderedList')}
+              onClick={() => editor.chain().focus().toggleOrderedList().run()}
+              title="Daftar Bernomor"
+            >
+              <ListOrdered className="w-3.5 h-3.5" />
+            </ToolBtn>
+            <ToolBtn
+              active={editor.isActive('blockquote')}
+              onClick={() => editor.chain().focus().toggleBlockquote().run()}
+              title="Kutipan Blok"
+            >
+              <Quote className="w-3.5 h-3.5" />
+            </ToolBtn>
+            <ToolBtn
+              onClick={() => editor.chain().focus().setHorizontalRule().run()}
+              title="Garis Pemisah (Kop / Bagian)"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </ToolBtn>
+            <ToolBtn
+              active={editor.isActive('table')}
+              onClick={() =>
+                editor
+                  .chain()
+                  .focus()
+                  .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+                  .run()
+              }
+              title="Sisipkan Tabel 3×3"
+            >
+              <TableIcon className="w-3.5 h-3.5" />
+            </ToolBtn>
+
+            {editor.isActive('table') && (
+              <div className="inline-flex items-center gap-0.5 ml-1 px-1 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().addRowAfter().run()}
+                  className="px-1.5 py-0.5 rounded hover:bg-amber-200/70 text-amber-900 font-medium cursor-pointer"
+                >
+                  +Baris
+                </button>
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().addColumnAfter().run()}
+                  className="px-1.5 py-0.5 rounded hover:bg-amber-200/70 text-amber-900 font-medium cursor-pointer"
+                >
+                  +Kolom
+                </button>
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().deleteTable().run()}
+                  className="px-1.5 py-0.5 rounded hover:bg-red-100 text-red-700 font-medium cursor-pointer"
+                >
+                  Hapus
+                </button>
+              </div>
+            )}
+
+            <div className="w-px h-4 bg-stone-300 mx-1" />
 
             <ToolBtn
               onClick={() => editor.chain().focus().undo().run()}
               title="Undo (Ctrl+Z)"
             >
-              <Undo2 className="w-4 h-4" />
+              <Undo2 className="w-3.5 h-3.5" />
             </ToolBtn>
             <ToolBtn
               onClick={() => editor.chain().focus().redo().run()}
               title="Redo (Ctrl+Y)"
             >
-              <Redo2 className="w-4 h-4" />
+              <Redo2 className="w-3.5 h-3.5" />
             </ToolBtn>
-
-            <div className="w-px h-4 bg-stone-300 mx-1.5" />
-
             <ToolBtn
               active={showFindBar}
               onClick={() => {
@@ -491,27 +750,49 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
               }}
               title="Cari & Ganti (Ctrl+F)"
             >
-              <Search className="w-4 h-4" />
+              <Search className="w-3.5 h-3.5" />
             </ToolBtn>
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={onOpenFigurePicker}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md bg-stone-100 text-stone-700 border border-stone-200 hover:bg-stone-200/80 transition-colors cursor-pointer"
+              onClick={handleCopyCleanText}
+              title="Salin teks bersih bagian ini ke clipboard"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-white text-stone-700 border border-stone-200 hover:bg-stone-100 transition-colors cursor-pointer"
             >
-              <ImageIcon className="w-3.5 h-3.5" />
-              Gambar/Tabel
+              {copiedClean ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  Disalin
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  Salin Teks
+                </>
+              )}
             </button>
-            <button
-              type="button"
-              onClick={onOpenCitationPicker}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md bg-violet-50 text-violet-800 border border-violet-200 hover:bg-violet-100 transition-colors cursor-pointer"
-            >
-              <BookMarked className="w-3.5 h-3.5" />
-              Sitasi
-            </button>
+            {enabledAddons.includes('media') && (
+              <button
+                type="button"
+                onClick={onOpenFigurePicker}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-stone-100 text-stone-700 border border-stone-200 hover:bg-stone-200/80 transition-colors cursor-pointer"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                Media
+              </button>
+            )}
+            {enabledAddons.includes('citations') && (
+              <button
+                type="button"
+                onClick={onOpenCitationPicker}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md bg-violet-50 text-violet-800 border border-violet-200 hover:bg-violet-100 transition-colors cursor-pointer"
+              >
+                <BookMarked className="w-3.5 h-3.5" />
+                Sitasi
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -535,7 +816,7 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
                   jumpToMatch(e.shiftKey ? matchIndex - 1 : matchIndex + 1);
                 }
               }}
-              placeholder="Cari di bab ini..."
+              placeholder="Cari di bagian ini..."
               className="w-44 px-2 py-1 rounded border border-stone-200 focus:outline-none focus:ring-1 focus:ring-stone-400"
             />
             <span className="font-mono text-[11px] text-stone-500 min-w-12 text-center">
@@ -599,9 +880,9 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
         </div>
       )}
 
-      {/* Inline Autocomplete Floating Bar for [@ and [[ref: */}
+      {/* Inline Autocomplete Floating Bar */}
       {autocomplete && autocompleteItems.length > 0 && (
-        <div className="no-print absolute bottom-4 left-1/2 -translate-x-1/2 z-30 w-[min(92%,520px)] bg-white border border-stone-300 rounded-xl shadow-xl overflow-hidden">
+        <div className="no-print absolute bottom-10 left-1/2 -translate-x-1/2 z-30 w-[min(92%,520px)] bg-white border border-stone-300 rounded-xl shadow-xl overflow-hidden">
           <div className="px-3 py-1.5 bg-stone-100 border-b border-stone-200 flex items-center justify-between text-[11px] font-semibold text-stone-600">
             <span>
               {autocomplete.kind === 'citation'
@@ -634,44 +915,103 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
         </div>
       )}
 
-      {/* Document Canvas */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-8">
+      {/* Document Canvas (A4 Paper Feel) */}
+      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
         <div
-          className={`mx-auto bg-white rounded-xl shadow-[0_1px_3px_rgba(0,0,0,0.06),0_8px_24px_rgba(28,27,24,0.04)] border border-stone-200/80 px-8 sm:px-14 py-12 transition-all ${
-            zenMode ? 'max-w-[740px] my-4' : 'max-w-[780px]'
+          className={`mx-auto bg-white rounded-xl shadow-[0_1px_3px_rgba(0,0,0,0.06),0_8px_24px_rgba(28,27,24,0.04)] border border-stone-200/80 px-8 sm:px-14 py-10 transition-all ${
+            zenMode ? 'max-w-[740px] my-4' : 'max-w-[800px]'
           }`}
+          style={{
+            transform: zoomPct !== 100 ? `scale(${zoomPct / 100})` : undefined,
+            transformOrigin: 'top center',
+          }}
         >
-          {/* Chapter Header Banner */}
-          <div className="text-center mb-8 pb-6 border-b border-stone-100">
-            <div className="text-xs font-semibold tracking-[0.18em] uppercase text-stone-400 mb-1">
+          {/* Section Header Banner */}
+          <div className="text-center mb-7 pb-5 border-b border-stone-100">
+            <div className="text-[11px] font-semibold tracking-[0.16em] uppercase text-stone-400 mb-1">
+              {docTypeInfo.shortLabel}
               {chapter.kind === 'frontmatter'
-                ? 'Bagian Awal'
+                ? ' · Bagian Awal'
                 : chapter.kind === 'backmatter'
-                  ? 'Bagian Akhir'
-                  : 'Naskah Skripsi'}
+                  ? ' · Lampiran'
+                  : ''}
             </div>
             <h1
               className="text-2xl font-bold text-stone-900 tracking-wide"
-              style={{ fontFamily: "'Newsreader', 'Times New Roman', serif" }}
+              style={{ fontFamily: paperFontFamily }}
             >
               {chapter.title}
             </h1>
             {chapter.subtitle && (
               <div
-                className="text-lg font-semibold text-stone-700 mt-0.5 tracking-wide"
-                style={{ fontFamily: "'Newsreader', 'Times New Roman', serif" }}
+                className="text-base font-semibold text-stone-700 mt-0.5 tracking-wide"
+                style={{ fontFamily: paperFontFamily }}
               >
                 {chapter.subtitle}
               </div>
             )}
           </div>
 
-          {/* TipTap Paper */}
-          <div className="thesis-paper">
+          {/* TipTap Paper with Live Font & Spacing */}
+          <div
+            className="thesis-paper"
+            style={{
+              fontFamily: paperFontFamily,
+              fontSize: `${Math.round(metadata.fontSizePt * 1.35)}px`,
+              lineHeight: metadata.lineSpacing * 1.15,
+            }}
+          >
             <EditorContent editor={editor} />
           </div>
         </div>
       </div>
+
+      {/* LibreOffice-style Bottom Status Bar */}
+      <footer className="no-print h-7 shrink-0 px-3 bg-[#EFECE5] border-t border-stone-200/90 flex items-center justify-between text-[11px] text-stone-600 select-none">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="font-semibold text-stone-800 truncate">{chapter.title}</span>
+          <span className="hidden sm:inline text-stone-400">|</span>
+          <span className="font-mono">{statusStats.words} kata</span>
+          <span className="hidden md:inline font-mono text-stone-500">
+            {statusStats.chars.toLocaleString('id-ID')} karakter
+          </span>
+          <span className="hidden lg:inline text-stone-500">
+            ~{statusStats.readMin} mnt baca
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+              diagnostics.length === 0
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'bg-amber-100 text-amber-800'
+            }`}
+          >
+            {diagnostics.length === 0 ? 'Bersih' : `${diagnostics.length} temuan`}
+          </span>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setZoomPct((z) => Math.max(85, z - 15))}
+              title="Perkecil Tampilan"
+              className="p-0.5 rounded hover:bg-stone-300/60 cursor-pointer"
+            >
+              <ZoomOut className="w-3 h-3" />
+            </button>
+            <span className="font-mono text-[10px] w-8 text-center">{zoomPct}%</span>
+            <button
+              type="button"
+              onClick={() => setZoomPct((z) => Math.min(130, z + 15))}
+              title="Perbesar Tampilan"
+              className="p-0.5 rounded hover:bg-stone-300/60 cursor-pointer"
+            >
+              <ZoomIn className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };

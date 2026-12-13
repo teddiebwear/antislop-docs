@@ -8,6 +8,9 @@ declare module '@tiptap/core' {
     subscript: {
       toggleSubscript: () => ReturnType;
     };
+    textHighlight: {
+      toggleTextHighlight: () => ReturnType;
+    };
   }
 }
 
@@ -42,6 +45,24 @@ export const SubscriptMark = Mark.create({
   addCommands() {
     return {
       toggleSubscript:
+        () =>
+        ({ commands }) =>
+          commands.toggleMark(this.name),
+    };
+  },
+});
+
+export const TextHighlightMark = Mark.create({
+  name: 'textHighlight',
+  parseHTML() {
+    return [{ tag: 'mark' }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['mark', mergeAttributes(HTMLAttributes), 0];
+  },
+  addCommands() {
+    return {
+      toggleTextHighlight:
         () =>
         ({ commands }) =>
           commands.toggleMark(this.name),

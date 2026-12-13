@@ -2,6 +2,7 @@ import type {
   AnalysisMetrics,
   AnalysisResult,
   DiagnosticItem,
+  DocumentType,
   FigureItem,
   ReferenceItem,
 } from '../types/thesis';
@@ -9,12 +10,15 @@ import {
   ACADEMIC_SYNONYMS,
   AI_SLOP_RULES,
   EYD_LINTER_RULES,
+  FORMAL_TONE_RULES,
   INDONESIAN_STOPWORDS,
 } from './rules';
+import { DOCUMENT_TYPE_REGISTRY } from './detector';
 
 export interface AnalyzePayload {
   chapterId: string;
   chapterTitle?: string;
+  documentType?: DocumentType;
   plainText: string;
   references: ReferenceItem[];
   figures?: FigureItem[];
@@ -32,15 +36,27 @@ function clamp(n: number, min: number, max: number): number {
 
 export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
   const t0 = performance.now();
-  const { chapterId, chapterTitle = '', plainText, references, figures = [] } = payload;
+  const {
+    chapterId,
+    chapterTitle = '',
+    documentType = 'umum',
+    plainText,
+    references,
+    figures = [],
+  } = payload;
+  const docProfile = DOCUMENT_TYPE_REGISTRY[documentType] ?? DOCUMENT_TYPE_REGISTRY.umum;
   const diagnostics: DiagnosticItem[] = [];
   let diagCounter = 0;
 
   const refKeySet = new Set(references.map((r) => r.key));
   const figIdSet = new Set(figures.map((f) => f.id));
 
-  // 1. Run Anti AI-Slop & EYD Linter regex rules
-  const allRules = [...AI_SLOP_RULES, ...EYD_LINTER_RULES];
+  // 1. Run Anti AI-Slop, EYD Linter, and Formal Tone regex rules
+  const allRules = [
+    ...AI_SLOP_RULES,
+    ...EYD_LINTER_RULES,
+    ...(docProfile.checkFormalTone ? FORMAL_TONE_RULES : []),
+  ];
   for (const rule of allRules) {
     const regex = new RegExp(rule.pattern.source, rule.pattern.flags);
     let match: RegExpExecArray | null;
@@ -51,6 +67,8 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
       if (rule.id === 'eyd-di-pasif' && match[1]) {
         const prefix = matchedText.startsWith('D') ? 'Di' : 'di';
         suggestion = `${prefix}${match[1]}`;
+      } else if (rule.id === 'eyd-spasi-tanda-baca' && match[1]) {
+        suggestion = match[1];
       } else if (
         suggestion &&
         matchedText[0] === matchedText[0].toUpperCase() &&
@@ -262,8 +280,8 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
       });
     }
 
-    // 5b. Citation Needed Radar (Uncited factual/statistical claims in Intro/Lit Review/Methods)
-    if (!isResultsOrAbstract && words.length >= 6) {
+    // 5b. Citation Needed Radar (only active for academic document types: skripsi & makalah)
+    if (docProfile.checkClaimsByDefault && !isResultsOrAbstract && words.length >= 6) {
       const hasCitation = /\[@[A-Za-z0-9_-]+/.test(trimmed);
       const claimMatch = trimmed.match(claimTriggerRegex);
       if (!hasCitation && claimMatch) {

@@ -76,45 +76,57 @@ export const PrintPreviewView: React.FC<PrintPreviewViewProps> = ({ thesis }) =>
     <div className="hidden print-only print-thesis-body">
       <style>{dynamicPrintCss}</style>
 
-      {/* Cover Page */}
-      <div className="text-center py-12 flex flex-col justify-between min-h-[22cm]">
-        <div>
-          <h1 className="uppercase font-bold text-base mb-8">{metadata.title}</h1>
-          <div className="font-bold text-base my-10">SKRIPSI</div>
-        </div>
+      {/* Cover Page (Optional) */}
+      {metadata.includeCover && (
+        <div className="text-center py-12 flex flex-col justify-between min-h-[22cm]">
+          <div>
+            <h1 className="uppercase font-bold text-base mb-8">{metadata.title}</h1>
+            {metadata.documentLabel && (
+              <div className="font-bold text-base my-10 uppercase">
+                {metadata.documentLabel}
+              </div>
+            )}
+          </div>
 
-        <div className="my-10">
-          <div>Disusun oleh:</div>
-          <div className="font-bold mt-2">{metadata.author}</div>
-          <div>NIM. {metadata.nim}</div>
-        </div>
+          <div className="my-10">
+            <div>Disusun oleh:</div>
+            <div className="font-bold mt-2">{metadata.author}</div>
+            {metadata.nim && <div>NIM. {metadata.nim}</div>}
+          </div>
 
-        <div className="my-8 text-sm">
-          <div>Pembimbing I: {metadata.advisor1}</div>
-          <div>Pembimbing II: {metadata.advisor2}</div>
-        </div>
-
-        <div className="font-bold uppercase mt-12">
-          <div>PROGRAM STUDI {metadata.programStudy}</div>
-          <div>{metadata.faculty}</div>
-          <div>{metadata.university}</div>
-          <div className="mt-2">{metadata.year}</div>
-        </div>
-      </div>
-
-      {/* Daftar Isi */}
-      <section className="print-chapter-break">
-        <h1>DAFTAR ISI</h1>
-        <div className="space-y-1.5">
-          {chapters.map((ch) => (
-            <div key={ch.id} className="font-semibold">
-              {ch.title}
-              {ch.subtitle ? ` — ${ch.subtitle}` : ''}
+          {(metadata.advisor1 || metadata.advisor2) && (
+            <div className="my-8 text-sm">
+              {metadata.advisor1 && <div>Pembimbing I: {metadata.advisor1}</div>}
+              {metadata.advisor2 && <div>Pembimbing II: {metadata.advisor2}</div>}
             </div>
-          ))}
-          <div className="font-semibold">DAFTAR PUSTAKA</div>
+          )}
+
+          <div className="font-bold uppercase mt-12">
+            {metadata.programStudy && <div>PROGRAM STUDI {metadata.programStudy}</div>}
+            {metadata.faculty && <div>{metadata.faculty}</div>}
+            {metadata.university && <div>{metadata.university}</div>}
+            <div className="mt-2">{metadata.year}</div>
+          </div>
         </div>
-      </section>
+      )}
+
+      {/* Daftar Isi (Optional) */}
+      {metadata.includeToc && (
+        <section className={metadata.includeCover ? 'print-chapter-break' : ''}>
+          <h1>DAFTAR ISI</h1>
+          <div className="space-y-1.5">
+            {chapters.map((ch) => (
+              <div key={ch.id} className="font-semibold">
+                {ch.title}
+                {ch.subtitle ? ` — ${ch.subtitle}` : ''}
+              </div>
+            ))}
+            {metadata.includeBibliography && references.length > 0 && (
+              <div className="font-semibold">DAFTAR PUSTAKA</div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Daftar Gambar */}
       {onlyFigures.length > 0 && (
@@ -193,24 +205,26 @@ export const PrintPreviewView: React.FC<PrintPreviewViewProps> = ({ thesis }) =>
         );
       })}
 
-      {/* Bibliography */}
-      <section className="print-chapter-break">
-        <h1>DAFTAR PUSTAKA</h1>
-        <div className="space-y-2">
-          {sortedRefs.map((ref, idx) => (
-            <p
-              key={ref.id}
-              style={{
-                textIndent: '-1.25cm',
-                paddingLeft: '1.25cm',
-                textAlign: 'justify',
-              }}
-            >
-              {formatReferenceEntry(ref, metadata.citationStyle, idx)}
-            </p>
-          ))}
-        </div>
-      </section>
+      {/* Bibliography (Optional) */}
+      {metadata.includeBibliography && sortedRefs.length > 0 && (
+        <section className="print-chapter-break">
+          <h1>DAFTAR PUSTAKA</h1>
+          <div className="space-y-2">
+            {sortedRefs.map((ref, idx) => (
+              <p
+                key={ref.id}
+                style={{
+                  textIndent: '-1.25cm',
+                  paddingLeft: '1.25cm',
+                  textAlign: 'justify',
+                }}
+              >
+                {formatReferenceEntry(ref, metadata.citationStyle, idx)}
+              </p>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 };

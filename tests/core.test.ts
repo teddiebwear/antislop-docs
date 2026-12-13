@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeChapterText, getDiagnosticSignature } from '../src/engine/analyzer.ts';
+import { detectDocumentFormat } from '../src/engine/detector.ts';
+import { DOCUMENT_TEMPLATES } from '../src/data/documentTemplates.ts';
 import {
   buildCitationOrder,
   orderReferencesForStyle,
@@ -177,4 +179,41 @@ test('computeWordDiff and parseImportedThesisJson work reliably', () => {
   );
   assert.ok(valid);
   assert.equal(valid?.metadata.title, 'Skripsi Uji');
+});
+
+test('detectDocumentFormat accurately identifies all 12 document templates', () => {
+  for (const tpl of DOCUMENT_TEMPLATES) {
+    const doc = tpl.buildDocument();
+    const detected = detectDocumentFormat(doc.chapters, doc.metadata.title);
+    assert.equal(
+      detected.detectedType,
+      tpl.documentType,
+      `Template ${tpl.id} should be detected as ${tpl.documentType}, got ${detected.detectedType}`
+    );
+  }
+});
+
+test('universal checker flags pleonasme, punctuation spacing, and formal tone only when appropriate', () => {
+  const formalRes = analyzeChapterText({
+    chapterId: 'c1',
+    documentType: 'berita_acara',
+    plainText: 'Kegiatan ini gak bikin repot , agar supaya berjalan 95% lancar.',
+    references: [],
+  });
+  const ids = new Set(formalRes.diagnostics.map((d) => d.ruleId));
+  assert.ok(ids.has('formal-gak'));
+  assert.ok(ids.has('formal-bikin'));
+  assert.ok(ids.has('eyd-spasi-tanda-baca'));
+  assert.ok(ids.has('eyd-pleonasme-agar-supaya'));
+  // Berita Acara should NOT nag about uncited statistics like "95%"
+  assert.equal(ids.has('claim-needs-citation'), false);
+
+  const skripsiRes = analyzeChapterText({
+    chapterId: 'ch-bab1',
+    chapterTitle: 'BAB I PENDAHULUAN',
+    documentType: 'skripsi',
+    plainText: 'Banyak penelitian terdahulu terbukti meningkatkan akurasi sebesar 95% di kelas.',
+    references: [],
+  });
+  assert.ok(skripsiRes.diagnostics.some((d) => d.ruleId === 'claim-needs-citation'));
 });

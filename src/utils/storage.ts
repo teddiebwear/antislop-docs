@@ -40,6 +40,14 @@ export function normalizeThesisDocument(
     metadata: {
       ...fallback.metadata,
       ...(parsed.metadata ?? {}),
+      documentType: parsed.metadata?.documentType ?? 'skripsi',
+      autoDetectFormat: parsed.metadata?.autoDetectFormat ?? true,
+      includeCover: parsed.metadata?.includeCover ?? true,
+      includeToc: parsed.metadata?.includeToc ?? true,
+      includeBibliography: parsed.metadata?.includeBibliography ?? true,
+      enabledAddons: Array.isArray(parsed.metadata?.enabledAddons)
+        ? parsed.metadata.enabledAddons
+        : fallback.metadata.enabledAddons,
       marginsCm: {
         ...fallback.metadata.marginsCm,
         ...(parsed.metadata?.marginsCm ?? {}),
@@ -160,8 +168,9 @@ export function setActiveProjectId(id: string): void {
 export function toProjectSummary(doc: ThesisDocument): ThesisProjectSummary {
   return {
     id: doc.id,
-    title: doc.metadata.title || 'Skripsi Tanpa Judul',
+    title: doc.metadata.title || 'Dokumen Tanpa Judul',
     author: doc.metadata.author || 'Anonim',
+    documentType: doc.metadata.documentType ?? 'umum',
     updatedAt: doc.updatedAt,
     chapterCount: doc.chapters.length,
   };
@@ -282,63 +291,43 @@ export async function saveThesisAsync(doc: ThesisDocument): Promise<SaveResult> 
   }
 }
 
+export async function createProjectFromDocumentAsync(
+  doc: ThesisDocument
+): Promise<ThesisDocument> {
+  const normalized = normalizeThesisDocument({
+    ...doc,
+    id: doc.id || `doc-${Date.now().toString(36)}`,
+    updatedAt: new Date().toISOString(),
+  });
+  await saveThesisAsync(normalized);
+  return normalized;
+}
+
 export async function createNewProjectAsync(title: string): Promise<ThesisDocument> {
-  const id = `skripsi-${Date.now().toString(36)}`;
+  const id = `doc-${Date.now().toString(36)}`;
   const fresh = cloneDefaultThesis({
     id,
     metadata: {
       ...DEFAULT_THESIS.metadata,
-      title: title.trim() || 'JUDUL SKRIPSI BARU',
+      documentType: 'umum',
+      documentLabel: '',
+      autoDetectFormat: true,
+      includeCover: false,
+      includeToc: false,
+      includeBibliography: false,
+      enabledAddons: ['templates', 'autofix', 'autodetect', 'media', 'snapshots'],
+      title: title.trim() || 'DOKUMEN BARU',
+      marginsCm: { top: 2.5, left: 2.5, bottom: 2.5, right: 2.5 },
+      lineSpacing: 1.15,
     },
     chapters: [
       {
-        id: 'ch-abstrak',
-        title: 'ABSTRAK',
-        kind: 'frontmatter',
-        targetWords: 250,
-        content: '<p>Tuliskan ringkasan penelitian Anda di sini.</p>',
-      },
-      {
-        id: 'ch-bab1',
-        title: 'BAB I',
-        subtitle: 'PENDAHULUAN',
-        kind: 'chapter',
-        targetWords: 1200,
-        content:
-          '<h2>1.1 Latar Belakang</h2><p>Mulai tulis latar belakang masalah penelitian Anda.</p><h2>1.2 Rumusan Masalah</h2><ol><li>Bagaimana ...?</li></ol><h2>1.3 Tujuan Penelitian</h2><ol><li>Menganalisis ...</li></ol>',
-      },
-      {
-        id: 'ch-bab2',
-        title: 'BAB II',
-        subtitle: 'TINJAUAN PUSTAKA',
-        kind: 'chapter',
-        targetWords: 1500,
-        content: '<h2>2.1 Penelitian Terdahulu</h2><p>Uraikan tinjauan pustaka di sini.</p>',
-      },
-      {
-        id: 'ch-bab3',
-        title: 'BAB III',
-        subtitle: 'METODOLOGI PENELITIAN',
-        kind: 'chapter',
-        targetWords: 1200,
-        content: '<h2>3.1 Desain Penelitian</h2><p>Jelaskan metode dan tahapan penelitian.</p>',
-      },
-      {
-        id: 'ch-bab4',
-        title: 'BAB IV',
-        subtitle: 'HASIL DAN PEMBAHASAN',
-        kind: 'chapter',
-        targetWords: 1800,
-        content: '<h2>4.1 Hasil Pengujian</h2><p>Sajikan temuan dan pembahasan.</p>',
-      },
-      {
-        id: 'ch-bab5',
-        title: 'BAB V',
-        subtitle: 'PENUTUP',
+        id: 'sec-1',
+        title: 'BAGIAN 1',
         kind: 'chapter',
         targetWords: 500,
         content:
-          '<h2>5.1 Kesimpulan</h2><ol><li>...</li></ol><h2>5.2 Saran</h2><p>Saran untuk penelitian selanjutnya.</p>',
+          '<p>Mulai menulis, tempel teks, atau seret file (.docx / .txt / .md) ke sini untuk diperiksa & diperbaiki secara otomatis.</p>',
       },
     ],
     references: [],

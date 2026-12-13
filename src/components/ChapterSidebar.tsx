@@ -17,12 +17,15 @@ import {
   FileUp,
   Check,
   X,
+  Puzzle,
 } from 'lucide-react';
-import { Chapter, ChapterKind, ThesisProjectSummary } from '../types/thesis';
+import { AddonId, Chapter, ChapterKind, ThesisProjectSummary } from '../types/thesis';
+import { DOCUMENT_TYPE_REGISTRY } from '../engine/detector';
 
 interface ChapterSidebarProps {
   projects: ThesisProjectSummary[];
   activeProjectId: string;
+  enabledAddons: AddonId[];
   onSelectProject: (projectId: string) => void;
   onCreateProject: (title: string) => void;
   onDeleteProject: (projectId: string) => void;
@@ -38,6 +41,7 @@ interface ChapterSidebarProps {
   onDeleteChapter: (id: string) => void;
   onImportDocx: (file: File) => void;
   onImportJson: (file: File) => void;
+  onOpenAddons: (tab?: 'templates' | 'addons') => void;
   onOpenAlignment: () => void;
   onOpenSnapshots: () => void;
   onExportDocx: () => void;
@@ -50,6 +54,7 @@ interface ChapterSidebarProps {
 export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   projects,
   activeProjectId,
+  enabledAddons,
   onSelectProject,
   onCreateProject,
   onDeleteProject,
@@ -65,6 +70,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   onDeleteChapter,
   onImportDocx,
   onImportJson,
+  onOpenAddons,
   onOpenAlignment,
   onOpenSnapshots,
   onExportDocx,
@@ -124,7 +130,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             <h1 className="text-sm font-bold tracking-tight text-stone-900 leading-tight">
               AntiSlop Docs
             </h1>
-            <p className="text-[11px] text-stone-500">Editor Skripsi Local-First</p>
+            <p className="text-[11px] text-stone-500">Pemeriksa & Editor Dokumen</p>
           </div>
         </div>
 
@@ -133,14 +139,18 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           <select
             value={activeProjectId}
             onChange={(e) => onSelectProject(e.target.value)}
-            title="Pilih Proyek Skripsi"
+            title="Pilih Dokumen / Proyek"
             className="flex-1 min-w-0 text-[11px] font-medium px-2 py-1 rounded-md bg-white border border-stone-200 text-stone-800 truncate focus:outline-none focus:ring-1 focus:ring-stone-400"
           >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title.length > 28 ? `${p.title.slice(0, 28)}…` : p.title}
-              </option>
-            ))}
+            {projects.map((p) => {
+              const typeBadge =
+                DOCUMENT_TYPE_REGISTRY[p.documentType]?.shortLabel ?? 'Dokumen';
+              return (
+                <option key={p.id} value={p.id}>
+                  [{typeBadge}] {p.title.length > 22 ? `${p.title.slice(0, 22)}…` : p.title}
+                </option>
+              );
+            })}
           </select>
           <button
             type="button"
@@ -190,37 +200,54 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
         )}
       </div>
 
-      {/* Quick Tools Strip */}
-      <div className="px-3 pt-2.5 pb-1 grid grid-cols-2 gap-1.5">
+      {/* Quick Tools & Add-ons Strip */}
+      <div className="px-3 pt-2.5 pb-1 space-y-1.5">
         <button
           type="button"
-          onClick={onOpenAlignment}
-          className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/90 hover:bg-white border border-stone-200/90 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
+          onClick={() => onOpenAddons('templates')}
+          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-amber-300 text-[11px] font-semibold transition-colors cursor-pointer"
         >
-          <Layers className="w-3.5 h-3.5 text-amber-600" />
-          Bab I ↔ V
+          <Puzzle className="w-3.5 h-3.5" />
+          Template & Add-on
         </button>
-        <button
-          type="button"
-          onClick={onOpenSnapshots}
-          className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/90 hover:bg-white border border-stone-200/90 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
-        >
-          <GitCompare className="w-3.5 h-3.5 text-violet-600" />
-          Versi ({snapshotCount})
-        </button>
+
+        {(enabledAddons.includes('alignment') || enabledAddons.includes('snapshots')) && (
+          <div className="grid grid-cols-2 gap-1.5">
+            {enabledAddons.includes('alignment') && (
+              <button
+                type="button"
+                onClick={onOpenAlignment}
+                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/90 hover:bg-white border border-stone-200/90 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-amber-600" />
+                Bab I ↔ V
+              </button>
+            )}
+            {enabledAddons.includes('snapshots') && (
+              <button
+                type="button"
+                onClick={onOpenSnapshots}
+                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/90 hover:bg-white border border-stone-200/90 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
+              >
+                <GitCompare className="w-3.5 h-3.5 text-violet-600" />
+                Versi ({snapshotCount})
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Chapter List */}
+      {/* Chapter / Section List */}
       <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-1">
         <div className="flex items-center justify-between px-2 pb-1">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-            Struktur Bab
+            Struktur Bagian
           </span>
           <div className="flex items-center gap-1">
             <input
               ref={docxInputRef}
               type="file"
-              accept=".docx"
+              accept=".docx,.txt,.md"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -231,7 +258,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             <button
               type="button"
               onClick={() => docxInputRef.current?.click()}
-              title="Impor file .docx ke bab aktif"
+              title="Impor dokumen (.docx / .txt / .md) untuk diperiksa"
               className="p-1 rounded hover:bg-stone-300/60 text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
@@ -239,7 +266,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             <button
               type="button"
               onClick={onAddChapter}
-              title="Tambah Bab Baru"
+              title="Tambah Bagian Baru"
               className="p-1 rounded hover:bg-stone-300/60 text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -437,7 +464,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-medium shadow-sm transition-colors cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
-          {isExporting ? 'Membuat .docx…' : 'Ekspor Skripsi (.docx)'}
+          {isExporting ? 'Membuat .docx…' : 'Ekspor Dokumen (.docx)'}
         </button>
 
         <div className="grid grid-cols-3 gap-1">
@@ -486,7 +513,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           className="w-full flex items-center justify-center gap-1.5 py-1 text-[11px] text-stone-500 hover:text-stone-800 transition-colors cursor-pointer"
         >
           <RotateCcw className="w-3 h-3" />
-          Reset Contoh Skripsi
+          Reset Dokumen Contoh
         </button>
       </div>
     </aside>

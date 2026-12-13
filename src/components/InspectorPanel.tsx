@@ -19,17 +19,23 @@ import {
   Pencil,
   Upload,
   LayoutList,
+  ScanSearch,
+  Sparkle,
 } from 'lucide-react';
 import {
+  AddonId,
   AnalysisResult,
   Chapter,
   CitationStyle,
   DiagnosticItem,
+  DocumentDetectionResult,
+  DocumentType,
   FigureItem,
   ReferenceItem,
   ThesisMetadata,
   VerificationStatus,
 } from '../types/thesis';
+import { DOCUMENT_TYPE_REGISTRY } from '../engine/detector';
 import {
   formatReferenceEntry,
   orderReferencesForStyle,
@@ -51,6 +57,9 @@ export interface ChapterAuditSummary {
 interface InspectorPanelProps {
   activeTab: InspectorTab;
   onChangeTab: (tab: InspectorTab) => void;
+  enabledAddons: AddonId[];
+  detection: DocumentDetectionResult;
+  onApplyDetectedFormat: (type: DocumentType) => void;
   analysis: AnalysisResult | null;
   docAuditSummary: ChapterAuditSummary[];
   isAnalyzing: boolean;
@@ -60,6 +69,7 @@ interface InspectorPanelProps {
   onToggleCategory: (cat: string) => void;
   onSelectDiagnostic: (diag: DiagnosticItem) => void;
   onApplyFix: (diag: DiagnosticItem) => void;
+  onApplyAllFixes: (diags: DiagnosticItem[]) => void;
   onIgnoreDiagnostic: (diag: DiagnosticItem) => void;
   onClearIgnored: () => void;
   onJumpToChapter: (chapterId: string) => void;
@@ -86,6 +96,9 @@ interface InspectorPanelProps {
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   activeTab,
   onChangeTab,
+  enabledAddons,
+  detection,
+  onApplyDetectedFormat,
   analysis,
   docAuditSummary,
   isAnalyzing,
@@ -95,6 +108,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onToggleCategory,
   onSelectDiagnostic,
   onApplyFix,
+  onApplyAllFixes,
   onIgnoreDiagnostic,
   onClearIgnored,
   onJumpToChapter,
@@ -168,6 +182,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const visibleDiagnostics = (analysis?.diagnostics ?? []).filter(
     (d) => enabledCategories[d.category] !== false
   );
+  const fixableDiagnostics = visibleDiagnostics.filter(
+    (d) => d.suggestion !== undefined
+  );
+
+  const tabs = [
+    { id: 'audit' as const, label: 'Periksa', icon: Sparkles, show: true },
+    {
+      id: 'references' as const,
+      label: 'Sitasi',
+      icon: BookOpen,
+      show: enabledAddons.includes('citations'),
+    },
+    {
+      id: 'media' as const,
+      label: 'Media',
+      icon: ImageIcon,
+      show: enabledAddons.includes('media'),
+    },
+    { id: 'format' as const, label: 'Format', icon: Sliders, show: true },
+  ].filter((t) => t.show);
 
   const totalDocIssues = docAuditSummary.reduce((acc, s) => acc + s.issueCount, 0);
   const avgDocNaturalness =
@@ -389,14 +423,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   return (
     <aside className="no-print w-84 shrink-0 bg-[#F8F7F3] border-l border-stone-200/90 flex flex-col h-full">
-      {/* 4 Tabs */}
-      <div className="grid grid-cols-4 p-1.5 gap-1 bg-[#EFECE5] border-b border-stone-200/90">
-        {[
-          { id: 'audit' as const, label: 'Audit', icon: Sparkles },
-          { id: 'references' as const, label: 'Sitasi', icon: BookOpen },
-          { id: 'media' as const, label: 'Media', icon: ImageIcon },
-          { id: 'format' as const, label: 'Format', icon: Sliders },
-        ].map((t) => {
+      {/* Dynamic Add-on Tabs */}
+      <div
+        className="grid p-1.5 gap-1 bg-[#EFECE5] border-b border-stone-200/90"
+        style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
+      >
+        {tabs.map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
           return (
@@ -417,9 +449,75 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         })}
       </div>
 
-      {/* TAB 1: ANTI-SLOP, CLAIMS & ACADEMIC LINTER */}
+      {/* TAB 1: AUTO-DETECT, FIX-ALL, ANTI-SLOP & LINTER */}
       {activeTab === 'audit' && (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+          {/* Auto-Detect Document Format Card */}
+          {enabledAddons.includes('autodetect') && (
+            <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-stone-800">
+                  <ScanSearch className="w-3.5 h-3.5 text-amber-600" />
+                  Auto-Detect Format
+                </span>
+                <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                  {detection.confidence}% yakin
+                </span>
+              </div>
+
+              <div className="text-xs font-bold text-stone-900">
+                {detection.label}
+              </div>
+
+              {detection.matchedSignals.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {detection.matchedSignals.slice(0, 3).map((sig, i) => (
+                    <span
+                      key={i}
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-600"
+                    >
+                      {sig}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {detection.detectedType !== metadata.documentType && (
+                <button
+                  type="button"
+                  onClick={() => onApplyDetectedFormat(detection.detectedType)}
+                  className="w-full py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                >
+                  Terapkan Mode “{DOCUMENT_TYPE_REGISTRY[detection.detectedType].shortLabel}”
+                </button>
+              )}
+
+              {detection.missingExpectedSections.length > 0 && (
+                <div className="pt-2 border-t border-stone-100">
+                  <div className="text-[10px] font-semibold text-amber-800 mb-1">
+                    Kelengkapan Struktur ({detection.missingExpectedSections.length} belum terdeteksi):
+                  </div>
+                  <ul className="space-y-0.5 text-[10px] text-stone-600 list-disc pl-4">
+                    {detection.missingExpectedSections.map((sec, i) => (
+                      <li key={i}>{sec}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 1-Click Auto-Fix All Banner */}
+          {enabledAddons.includes('autofix') && fixableDiagnostics.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onApplyAllFixes(fixableDiagnostics)}
+              className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            >
+              <Sparkle className="w-4 h-4" />
+              Perbaiki Semua Otomatis ({fixableDiagnostics.length} isu)
+            </button>
+          )}
           {/* Whole-Document Audit Summary */}
           <div className="bg-white rounded-xl border border-stone-200/90 p-2.5">
             <button
@@ -1241,58 +1339,140 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 4: THESIS FORMAT, CAMPUS PRESETS & COVER */}
+      {/* TAB 4: UNIVERSAL DOCUMENT FORMAT, PROFILE & EXPORT OPTIONS */}
       {activeTab === 'format' && (
         <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-          {/* Campus Presets */}
-          <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2">
+          {/* Document Profile & Export Structure */}
+          <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2.5">
             <div className="text-xs font-semibold text-stone-800">
-              Preset Format Kampus
+              Profil & Struktur Dokumen
             </div>
-            <div className="space-y-1.5">
-              {CAMPUS_PRESETS.map((preset) => {
-                const active = metadata.campusPreset === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onUpdateMetadata(preset.patch)}
-                    className={`w-full text-left p-2 rounded-lg border transition-all cursor-pointer ${
-                      active
-                        ? 'bg-stone-900 text-white border-stone-900'
-                        : 'bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-800'
-                    }`}
-                  >
-                    <div className="text-[11px] font-semibold">{preset.name}</div>
-                    <div
-                      className={`text-[10px] mt-0.5 ${
-                        active ? 'text-stone-300' : 'text-stone-500'
+
+            <div>
+              <label className="block text-[11px] text-stone-500 mb-0.5">
+                Jenis Dokumen Aktif
+              </label>
+              <select
+                value={metadata.documentType}
+                onChange={(e) =>
+                  onApplyDetectedFormat(e.target.value as DocumentType)
+                }
+                className="w-full text-xs px-2 py-1.5 rounded-md border border-stone-200 bg-white"
+              >
+                {Object.values(DOCUMENT_TYPE_REGISTRY).map((info) => (
+                  <option key={info.type} value={info.type}>
+                    {info.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5 pt-1 text-[11px] text-stone-700">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={metadata.includeCover}
+                  onChange={(e) => onUpdateMetadata({ includeCover: e.target.checked })}
+                />
+                Sertakan Halaman Sampul (Cover) saat ekspor
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={metadata.includeToc}
+                  onChange={(e) => onUpdateMetadata({ includeToc: e.target.checked })}
+                />
+                Sertakan Daftar Isi otomatis
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={metadata.includeBibliography}
+                  onChange={(e) =>
+                    onUpdateMetadata({ includeBibliography: e.target.checked })
+                  }
+                />
+                Sertakan Daftar Pustaka
+              </label>
+            </div>
+
+            {metadata.includeCover && (
+              <div>
+                <label className="block text-[11px] text-stone-500 mb-0.5">
+                  Label Sampul (mis. SKRIPSI / LAPORAN / PROPOSAL)
+                </label>
+                <input
+                  type="text"
+                  value={metadata.documentLabel ?? ''}
+                  onChange={(e) => onUpdateMetadata({ documentLabel: e.target.value })}
+                  placeholder="Kosongkan jika tidak perlu"
+                  className="w-full text-xs px-2.5 py-1.5 rounded-md border border-stone-200"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Campus Presets (shown for academic documents) */}
+          {(metadata.documentType === 'skripsi' || metadata.documentType === 'makalah') && (
+            <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2">
+              <div className="text-xs font-semibold text-stone-800">
+                Preset Format Kampus
+              </div>
+              <div className="space-y-1.5">
+                {CAMPUS_PRESETS.map((preset) => {
+                  const active = metadata.campusPreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onUpdateMetadata(preset.patch)}
+                      className={`w-full text-left p-2 rounded-lg border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-stone-900 text-white border-stone-900'
+                          : 'bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-800'
                       }`}
                     >
-                      {preset.description}
-                    </div>
-                  </button>
-                );
-              })}
+                      <div className="text-[11px] font-semibold">{preset.name}</div>
+                      <div
+                        className={`text-[10px] mt-0.5 ${
+                          active ? 'text-stone-300' : 'text-stone-500'
+                        }`}
+                      >
+                        {preset.description}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2.5">
             <div className="text-xs font-semibold text-stone-800">
-              Identitas & Halaman Sampul
+              {metadata.documentType === 'skripsi' || metadata.documentType === 'makalah'
+                ? 'Identitas & Halaman Sampul'
+                : 'Identitas Dokumen'}
             </div>
             {(
-              [
-                ['Judul Skripsi', 'title'],
-                ['Nama Penulis', 'author'],
-                ['NIM', 'nim'],
-                ['Program Studi', 'programStudy'],
-                ['Fakultas', 'faculty'],
-                ['Universitas', 'university'],
-                ['Pembimbing I', 'advisor1'],
-                ['Pembimbing II', 'advisor2'],
-                ['Tahun', 'year'],
-              ] as const
+              metadata.documentType === 'skripsi' || metadata.documentType === 'makalah'
+                ? ([
+                    ['Judul Dokumen', 'title'],
+                    ['Nama Penulis', 'author'],
+                    ['NIM', 'nim'],
+                    ['Program Studi', 'programStudy'],
+                    ['Fakultas', 'faculty'],
+                    ['Universitas', 'university'],
+                    ['Pembimbing I', 'advisor1'],
+                    ['Pembimbing II', 'advisor2'],
+                    ['Tahun', 'year'],
+                  ] as const)
+                : ([
+                    ['Judul Dokumen', 'title'],
+                    ['Penulis / Penanggung Jawab', 'author'],
+                    ['Instansi / Perusahaan', 'university'],
+                    ['Divisi / Unit', 'faculty'],
+                    ['Tahun', 'year'],
+                  ] as const)
             ).map(([label, field]) => (
               <div key={field}>
                 <label className="block text-[11px] text-stone-500 mb-0.5">
@@ -1337,6 +1517,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <option value="Times New Roman">Times New Roman</option>
                   <option value="Georgia">Georgia</option>
                   <option value="Calibri">Calibri</option>
+                  <option value="Arial">Arial</option>
                 </select>
               </div>
               <div>
@@ -1350,9 +1531,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   }
                   className="w-full text-xs px-2 py-1.5 rounded-md border border-stone-200 bg-white"
                 >
+                  <option value={1.0}>1.0 (Tunggal)</option>
+                  <option value={1.15}>1.15 (Ringkas)</option>
                   <option value={1.5}>1.5 (Standar)</option>
                   <option value={2.0}>2.0 (Ganda)</option>
-                  <option value={1.15}>1.15 (Ringkas)</option>
                 </select>
               </div>
             </div>

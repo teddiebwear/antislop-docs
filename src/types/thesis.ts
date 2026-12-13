@@ -2,6 +2,39 @@ export type CitationStyle = 'APA' | 'IEEE';
 
 export type ChapterKind = 'frontmatter' | 'chapter' | 'backmatter';
 
+export type DocumentType =
+  | 'skripsi'
+  | 'makalah'
+  | 'berita_acara'
+  | 'notulen'
+  | 'surat_resmi'
+  | 'surat_lamaran'
+  | 'proposal'
+  | 'laporan'
+  | 'cv'
+  | 'sop'
+  | 'kontrak'
+  | 'umum';
+
+export type AddonId =
+  | 'templates'
+  | 'autofix'
+  | 'autodetect'
+  | 'citations'
+  | 'media'
+  | 'alignment'
+  | 'snapshots'
+  | 'pomodoro';
+
+export interface DocumentDetectionResult {
+  detectedType: DocumentType;
+  label: string;
+  confidence: number; // 0-100
+  matchedSignals: string[];
+  missingExpectedSections: string[];
+  secondBest?: { type: DocumentType; label: string; confidence: number };
+}
+
 export interface Chapter {
   id: string;
   title: string;
@@ -38,6 +71,13 @@ export interface FigureItem {
 }
 
 export interface ThesisMetadata {
+  documentType: DocumentType;
+  documentLabel?: string; // e.g. "SKRIPSI", "LAPORAN KERJA", "PROPOSAL", ""
+  autoDetectFormat: boolean;
+  includeCover: boolean;
+  includeToc: boolean;
+  includeBibliography: boolean;
+  enabledAddons: AddonId[];
   title: string;
   author: string;
   nim: string;
@@ -55,9 +95,9 @@ export interface ThesisMetadata {
     bottom: number;
     right: number;
   };
-  fontFamily: 'Times New Roman' | 'Georgia' | 'Calibri';
+  fontFamily: 'Times New Roman' | 'Georgia' | 'Calibri' | 'Arial';
   fontSizePt: number;
-  lineSpacing: 1.5 | 2.0 | 1.15;
+  lineSpacing: 1.5 | 2.0 | 1.15 | 1.0;
 }
 
 export interface ThesisDocument {
@@ -74,6 +114,7 @@ export interface ThesisProjectSummary {
   id: string;
   title: string;
   author: string;
+  documentType: DocumentType;
   updatedAt: string;
   chapterCount: number;
 }

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
-import { Maximize2, Minimize2, AlertCircle } from 'lucide-react';
+import { Maximize2, Minimize2, AlertCircle, ScanSearch } from 'lucide-react';
 import {
+  AddonId,
   Chapter,
   DiagnosticItem,
+  DocumentType,
   FigureItem,
   ReferenceItem,
   ThesisDocument,
@@ -13,8 +15,10 @@ import {
   VerificationStatus,
 } from './types/thesis';
 import { DEFAULT_THESIS } from './data/defaultThesis';
+import { DocumentTemplate } from './data/documentTemplates';
 import {
   createNewProjectAsync,
+  createProjectFromDocumentAsync,
   deleteProjectAsync,
   initializeWorkspaceStorage,
   listProjectsAsync,
@@ -34,6 +38,11 @@ import { importDocxFile } from './utils/importDocx';
 import { buildAlignmentReport } from './utils/alignment';
 import { htmlToPlainText } from './utils/diff';
 import { analyzeChapterText, getDiagnosticSignature } from './engine/analyzer';
+import {
+  detectDocumentFormat,
+  DOCUMENT_TYPE_REGISTRY,
+  getMetadataPatchForDocumentType,
+} from './engine/detector';
 import { useThesisAnalyzer } from './hooks/useThesisAnalyzer';
 import { ChapterSidebar } from './components/ChapterSidebar';
 import { EditorHandle, ThesisEditor } from './components/ThesisEditor';
@@ -47,6 +56,7 @@ import { AlignmentModal } from './components/AlignmentModal';
 import { SnapshotModal } from './components/SnapshotModal';
 import { PomodoroWidget } from './components/PomodoroWidget';
 import { ConfirmDialogState, ConfirmModal } from './components/ConfirmModal';
+import { AddonTemplateModal } from './components/AddonTemplateModal';
 
 function countWordsFromHtml(html: string): number {
   const text = html.replace(/<[^>]+>/g, ' ').trim();
@@ -81,6 +91,7 @@ export function App() {
   const [zenMode, setZenMode] = useState(false);
   const [showAlignment, setShowAlignment] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
+  const [addonsModalTab, setAddonsModalTab] = useState<'templates' | 'addons' | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [saveState, setSaveState] = useState<{
@@ -179,11 +190,19 @@ export function App() {
   );
 
   const ignoredDiagnostics = thesis.ignoredDiagnostics ?? [];
+  const enabledAddons = thesis.metadata.enabledAddons ?? DEFAULT_THESIS.metadata.enabledAddons;
 
-  // Web Worker analysis on active chapter
+  // Live Auto-Detect Document Format across all sections
+  const detection = useMemo(
+    () => detectDocumentFormat(thesis.chapters, thesis.metadata.title),
+    [thesis.chapters, thesis.metadata.title]
+  );
+
+  // Web Worker analysis on active chapter (profile-aware!)
   const { result: analysis, isAnalyzing } = useThesisAnalyzer(
     activeChapter.id,
     `${activeChapter.title} ${activeChapter.subtitle ?? ''}`,
+    thesis.metadata.documentType,
     activePlainText,
     thesis.references,
     thesis.figures,
@@ -197,6 +216,7 @@ export function App() {
       const res = analyzeChapterText({
         chapterId: ch.id,
         chapterTitle: `${ch.title} ${ch.subtitle ?? ''}`,
+        documentType: thesis.metadata.documentType,
         plainText: htmlToPlainText(ch.content),
         references: thesis.references,
         figures: thesis.figures,
@@ -212,6 +232,7 @@ export function App() {
     });
   }, [
     thesis.chapters,
+    thesis.metadata.documentType,
     thesis.references,
     thesis.figures,
     allCitedKeysAcrossDoc,
@@ -246,6 +267,82 @@ export function App() {
     setActiveDiagnosticId(null);
   }, []);
 
+  const handleApplyAllFixes = useCallback((diags: DiagnosticItem[]) => {
+    const count = editorHandleRef.current?.applyAllFixes(diags) ?? 0;
+    if (count > 0) {
+      setActiveDiagnosticId(null);
+      setSaveState({ status: 'saved', label: `${count} isu diperbaiki otomatis` });
+    }
+  }, []);
+
+  const handleApplyDetectedFormat = useCallback((docType: DocumentType) => {
+    const patch = getMetadataPatchForDocumentType(docType);
+    const info = DOCUMENT_TYPE_REGISTRY[docType];
+    setThesis((prev) => ({
+      ...prev,
+      metadata: {
+        ...prev.metadata,
+        ...patch,
+        enabledAddons: Array.from(new Set([...(prev.metadata.enabledAddons ?? []), ...info.defaultAddons])),
+      },
+    }));
+    setSaveState({ status: 'saved', label: `Mode: ${info.shortLabel}` });
+  }, []);
+
+  const handleToggleAddon = useCallback(
+    (addonId: AddonId) => {
+      setThesis((prev) => {
+        const current = prev.metadata.enabledAddons ?? DEFAULT_THESIS.metadata.enabledAddons;
+        const next = current.includes(addonId)
+          ? current.filter((a) => a !== addonId)
+          : [...current, addonId];
+        if (addonId === 'citations' && !next.includes('citations') && inspectorTab === 'references') {
+          setInspectorTab('audit');
+        }
+        if (addonId === 'media' && !next.includes('media') && inspectorTab === 'media') {
+          setInspectorTab('audit');
+        }
+        return {
+          ...prev,
+          metadata: { ...prev.metadata, enabledAddons: next },
+        };
+      });
+    },
+    [inspectorTab]
+  );
+
+  const handleCreateFromTemplate = useCallback(async (tpl: DocumentTemplate) => {
+    const built = tpl.buildDocument();
+    const saved = await createProjectFromDocumentAsync(built);
+    const updatedList = await listProjectsAsync();
+    setProjects(updatedList);
+    setThesis(saved);
+    setSnapshots([]);
+    setActiveChapterId(saved.chapters[0].id);
+    setInspectorTab('audit');
+    setSaveState({ status: 'saved', label: `Template: ${tpl.name}` });
+  }, []);
+
+  const handleApplyTemplateToCurrent = useCallback(
+    (tpl: DocumentTemplate) => {
+      setConfirmDialog({
+        title: `Terapkan Template "${tpl.name}"?`,
+        message:
+          'Isi dan struktur dokumen aktif saat ini akan diganti dengan template pilihan Anda. Anda bisa memilih "Dokumen Baru" di galeri template jika ingin menyimpan dokumen lama secara terpisah.',
+        confirmLabel: 'Terapkan Template',
+        onConfirm: () => {
+          const built = tpl.buildDocument(thesis.id);
+          setThesis(built);
+          const nextCh = built.chapters[0];
+          setActiveChapterId(nextCh.id);
+          editorHandleRef.current?.replaceChapterHtml(nextCh.content);
+          setInspectorTab('audit');
+        },
+      });
+    },
+    [thesis.id]
+  );
+
   const handleIgnoreDiagnostic = useCallback((diag: DiagnosticItem) => {
     const sig = getDiagnosticSignature(diag.ruleId, diag.matchedText);
     setThesis((prev) => {
@@ -272,8 +369,8 @@ export function App() {
     setSnapshots(snaps);
     const nextCh = loaded.chapters.find((c) => c.id === 'ch-bab1') ?? loaded.chapters[0];
     setActiveChapterId(nextCh.id);
-    editorHandleRef.current?.replaceChapterHtml(nextCh.content);
     setActiveDiagnosticId(null);
+    setInspectorTab('audit');
   }, []);
 
   const handleCreateProject = useCallback(async (title: string) => {
@@ -282,9 +379,8 @@ export function App() {
     setProjects(updatedList);
     setThesis(created);
     setSnapshots([]);
-    const nextCh = created.chapters.find((c) => c.id === 'ch-bab1') ?? created.chapters[0];
-    setActiveChapterId(nextCh.id);
-    editorHandleRef.current?.replaceChapterHtml(nextCh.content);
+    setActiveChapterId(created.chapters[0].id);
+    setInspectorTab('audit');
   }, []);
 
   const handleDeleteProject = useCallback(
@@ -316,21 +412,24 @@ export function App() {
 
   // Chapter CRUD & reorder
   const handleAddChapter = useCallback(() => {
+    const isSkripsi = thesis.metadata.documentType === 'skripsi';
     const nextNum = thesis.chapters.filter((c) => c.kind === 'chapter').length + 1;
     const newChapter: Chapter = {
       id: `ch-custom-${Date.now()}`,
-      title: `BAB ${nextNum}`,
-      subtitle: 'BAGIAN BARU',
+      title: isSkripsi ? `BAB ${nextNum}` : `BAGIAN ${nextNum}`,
+      subtitle: isSkripsi ? 'BAGIAN BARU' : undefined,
       kind: 'chapter',
-      targetWords: 1000,
-      content: `<h2>${nextNum}.1 Subbab Pertama</h2><p>Tuliskan uraian akademik Anda di sini.</p>`,
+      targetWords: isSkripsi ? 1000 : 400,
+      content: isSkripsi
+        ? `<h2>${nextNum}.1 Subbab Pertama</h2><p>Tuliskan uraian akademik Anda di sini.</p>`
+        : '<p>Tuliskan isi bagian ini di sini.</p>',
     };
     setThesis((prev) => ({
       ...prev,
       chapters: [...prev.chapters, newChapter],
     }));
     setActiveChapterId(newChapter.id);
-  }, [thesis.chapters]);
+  }, [thesis.chapters, thesis.metadata.documentType]);
 
   const handleUpdateChapter = useCallback((id: string, patch: Partial<Chapter>) => {
     setThesis((prev) => ({
@@ -375,29 +474,44 @@ export function App() {
     [thesis.chapters, activeChapterId]
   );
 
-  // Import DOCX with overwrite confirmation & Mammoth warning display
+  // Import DOCX / TXT / MD with automatic format detection
   const handleImportDocx = useCallback(
     async (file: File) => {
       try {
         const imported = await importDocxFile(file);
+        const tempChapter: Chapter = {
+          id: 'imp-preview',
+          title: file.name.replace(/\.(docx|txt|md)$/i, ''),
+          kind: 'chapter',
+          targetWords: 500,
+          content: imported.html,
+        };
+        const detected = detectDocumentFormat([tempChapter], tempChapter.title);
         const warningNote =
           imported.warnings.length > 0
             ? `\n\nCatatan konversi (${imported.warnings.length}):\n• ${imported.warnings.slice(0, 3).join('\n• ')}`
             : '';
         setConfirmDialog({
-          title: 'Timpa Isi Bab Aktif dengan .docx?',
-          message: `File "${imported.fileName}" akan menimpa seluruh isi pada "${activeChapter.title}". Lanjutkan?${warningNote}`,
-          confirmLabel: 'Impor & Timpa',
+          title: 'Impor Dokumen untuk Diperiksa?',
+          message: `File "${imported.fileName}" terdeteksi sebagai: ${detected.label} (${detected.confidence}% yakin).\n\nIsi bagian "${activeChapter.title}" akan diganti dan mode pemeriksaan disesuaikan otomatis.${warningNote}`,
+          confirmLabel: 'Impor & Periksa',
           onConfirm: () => {
             editorHandleRef.current?.replaceChapterHtml(imported.html);
-            setSaveState({ status: 'saved', label: `Diimpor: ${imported.fileName}` });
+            if (detected.detectedType !== 'umum') {
+              handleApplyDetectedFormat(detected.detectedType);
+            }
+            setInspectorTab('audit');
+            setSaveState({
+              status: 'saved',
+              label: `Diimpor (${DOCUMENT_TYPE_REGISTRY[detected.detectedType].shortLabel}): ${imported.fileName}`,
+            });
           },
         });
       } catch {
-        alert('Gagal membaca file .docx. Pastikan file tidak rusak atau terenkripsi.');
+        alert('Gagal membaca file dokumen. Pastikan file .docx/.txt/.md tidak rusak atau terenkripsi.');
       }
     },
-    [activeChapter.title]
+    [activeChapter.title, handleApplyDetectedFormat]
   );
 
   // Restore / Import Backup JSON
@@ -645,6 +759,7 @@ export function App() {
           <ChapterSidebar
             projects={projects}
             activeProjectId={thesis.id}
+            enabledAddons={enabledAddons}
             onSelectProject={handleSelectProject}
             onCreateProject={handleCreateProject}
             onDeleteProject={handleDeleteProject}
@@ -663,6 +778,7 @@ export function App() {
             onDeleteChapter={handleDeleteChapter}
             onImportDocx={handleImportDocx}
             onImportJson={handleImportJson}
+            onOpenAddons={(tab = 'templates') => setAddonsModalTab(tab)}
             onOpenAlignment={() => setShowAlignment(true)}
             onOpenSnapshots={() => setShowSnapshots(true)}
             onExportDocx={handleExportDocx}
@@ -673,11 +789,23 @@ export function App() {
           />
         )}
 
-        {/* Center: Main Academic Editor */}
+        {/* Center: Main Universal Document Editor */}
         <main className="flex-1 flex flex-col min-w-0 h-full">
           {/* Top Status Strip */}
           <header className="h-11 shrink-0 px-4 bg-[#F8F7F3] border-b border-stone-200/80 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
+              {enabledAddons.includes('autodetect') && (
+                <button
+                  type="button"
+                  onClick={() => setInspectorTab('audit')}
+                  title={`Format terdeteksi: ${detection.label} (${detection.confidence}%)`}
+                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100/90 text-amber-900 border border-amber-200 text-[10px] font-semibold cursor-pointer hover:bg-amber-200/80"
+                >
+                  <ScanSearch className="w-3 h-3" />
+                  {DOCUMENT_TYPE_REGISTRY[detection.detectedType].shortLabel}
+                  <span className="font-mono opacity-75">{detection.confidence}%</span>
+                </button>
+              )}
               <span className="text-xs font-semibold text-stone-800 truncate">
                 {zenMode
                   ? `${activeChapter.title} — Mode Fokus (Zen)`
@@ -686,11 +814,13 @@ export function App() {
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
-              <PomodoroWidget
-                wordsToday={wordsToday}
-                dailyTarget={dailyProgress.targetWords}
-                onChangeTarget={handleChangeDailyTarget}
-              />
+              {enabledAddons.includes('pomodoro') && (
+                <PomodoroWidget
+                  wordsToday={wordsToday}
+                  dailyTarget={dailyProgress.targetWords}
+                  onChangeTarget={handleChangeDailyTarget}
+                />
+              )}
 
               <button
                 type="button"
@@ -744,7 +874,10 @@ export function App() {
           {/* WYSIWYG Editor */}
           <div className="flex-1 min-h-0">
             <ThesisEditor
+              projectId={thesis.id}
               chapter={activeChapter}
+              metadata={thesis.metadata}
+              enabledAddons={enabledAddons}
               diagnostics={analysis?.diagnostics ?? []}
               activeDiagnosticId={activeDiagnosticId}
               enabledCategories={enabledCategories}
@@ -752,9 +885,11 @@ export function App() {
               references={thesis.references}
               numberedFigures={numberedFigures}
               onChangeContent={handleChangeContent}
+              onUpdateMetadata={handleUpdateMetadata}
               onSelectDiagnostic={handleSelectDiagnosticFromEditor}
               onOpenCitationPicker={() => setInspectorTab('references')}
               onOpenFigurePicker={() => setInspectorTab('media')}
+              onDropDocumentFile={handleImportDocx}
               editorHandleRef={editorHandleRef}
             />
           </div>
@@ -765,6 +900,9 @@ export function App() {
           <InspectorPanel
             activeTab={inspectorTab}
             onChangeTab={setInspectorTab}
+            enabledAddons={enabledAddons}
+            detection={detection}
+            onApplyDetectedFormat={handleApplyDetectedFormat}
             analysis={analysis}
             docAuditSummary={docAuditSummary}
             isAnalyzing={isAnalyzing}
@@ -774,6 +912,7 @@ export function App() {
             onToggleCategory={handleToggleCategory}
             onSelectDiagnostic={handleSelectDiagnosticFromPanel}
             onApplyFix={handleApplyFix}
+            onApplyAllFixes={handleApplyAllFixes}
             onIgnoreDiagnostic={handleIgnoreDiagnostic}
             onClearIgnored={handleClearIgnored}
             onJumpToChapter={(chId) => {
@@ -801,6 +940,18 @@ export function App() {
           />
         )}
       </div>
+
+      {/* Add-on & Template Gallery Modal */}
+      {addonsModalTab && (
+        <AddonTemplateModal
+          initialTab={addonsModalTab}
+          enabledAddons={enabledAddons}
+          onToggleAddon={handleToggleAddon}
+          onCreateFromTemplate={handleCreateFromTemplate}
+          onApplyTemplateToCurrent={handleApplyTemplateToCurrent}
+          onClose={() => setAddonsModalTab(null)}
+        />
+      )}
 
       {/* Alignment Matrix Modal */}
       {showAlignment && (
