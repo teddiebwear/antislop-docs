@@ -1,0 +1,389 @@
+import {
+  AnalysisMetrics,
+  AnalysisResult,
+  DiagnosticItem,
+  FigureItem,
+  ReferenceItem,
+} from '../types/thesis';
+import {
+  ACADEMIC_SYNONYMS,
+  AI_SLOP_RULES,
+  EYD_LINTER_RULES,
+  INDONESIAN_STOPWORDS,
+} from './rules';
+
+export interface AnalyzePayload {
+  chapterId: string;
+  chapterTitle?: string;
+  plainText: string;
+  references: ReferenceItem[];
+  figures?: FigureItem[];
+  allCitedKeysAcrossDoc?: string[];
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, n));
+}
+
+export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
+  const t0 = performance.now();
+  const { chapterId, chapterTitle = '', plainText, references, figures = [] } = payload;
+  const diagnostics: DiagnosticItem[] = [];
+  let diagCounter = 0;
+
+  const refKeySet = new Set(references.map((r) => r.key));
+  const figIdSet = new Set(figures.map((f) => f.id));
+
+  // 1. Run Anti AI-Slop & EYD Linter regex rules
+  const allRules = [...AI_SLOP_RULES, ...EYD_LINTER_RULES];
+  for (const rule of allRules) {
+    const regex = new RegExp(rule.pattern.source, rule.pattern.flags);
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(plainText)) !== null) {
+      const matchedText = match[0];
+      let suggestion = rule.suggestion;
+
+      if (rule.id === 'eyd-di-pasif' && match[1]) {
+        const prefix = matchedText.startsWith('D') ? 'Di' : 'di';
+        suggestion = `${prefix}${match[1]}`;
+      } else if (
+        suggestion &&
+        matchedText[0] === matchedText[0].toUpperCase() &&
+        matchedText[0] !== matchedText[0].toLowerCase()
+      ) {
+        suggestion = suggestion.charAt(0).toUpperCase() + suggestion.slice(1);
+      }
+
+      diagnostics.push({
+        id: `d-${++diagCounter}`,
+        category: rule.category,
+        severity: rule.severity,
+        ruleId: rule.id,
+        title: rule.title,
+        message: rule.message,
+        matchedText,
+        suggestion,
+        start: match.index,
+        end: match.index + matchedText.length,
+      });
+
+      if (match.index === regex.lastIndex) regex.lastIndex++;
+    }
+  }
+
+  // 2. Structural AI-Slop: Excessive em-dashes (—)
+  const emDashMatches: number[] = [];
+  const emDashRegex = /—/g;
+  let emMatch: RegExpExecArray | null;
+  while ((emMatch = emDashRegex.exec(plainText)) !== null) {
+    emDashMatches.push(emMatch.index);
+  }
+  if (emDashMatches.length >= 3) {
+    const pos = emDashMatches[2];
+    diagnostics.push({
+      id: `d-${++diagCounter}`,
+      category: 'slop',
+      severity: 'info',
+      ruleId: 'slop-emdash-overuse',
+      title: `Penggunaan Em-Dash Berlebihan (${emDashMatches.length}×)`,
+      message:
+        'Penggunaan tanda pisah panjang (—) berulang kali merupakan ciri umum teks hasil LLM. Gunakan koma, titik koma, atau pecah kalimat.',
+      matchedText: '—',
+      suggestion: ',',
+      start: pos,
+      end: pos + 1,
+    });
+  }
+
+  // 3. Structural AI-Slop: Repetitive AI transition paragraph openers & Word Echo
+  const transitionOpeners =
+    /^(Selain itu|Di sisi lain|Lebih lanjut|Selanjutnya|Oleh karena itu|Dengan demikian),/i;
+  let transitionOpenerCount = 0;
+
+  let cursor = 0;
+  const rawParagraphs = plainText.split('\n');
+  for (const para of rawParagraphs) {
+    const paraStart = cursor;
+    cursor += para.length + 1;
+    const trimmed = para.trim();
+    if (trimmed.length < 10) continue;
+    const leadSpace = para.indexOf(trimmed);
+
+    // 3a. Transition Opener Check
+    const transMatch = trimmed.match(transitionOpeners);
+    if (transMatch) {
+      transitionOpenerCount++;
+      if (transitionOpenerCount >= 2) {
+        diagnostics.push({
+          id: `d-${++diagCounter}`,
+          category: 'slop',
+          severity: 'info',
+          ruleId: 'slop-transition-opener',
+          title: 'Pola Pembuka Paragraf Berulang (AI)',
+          message: `Paragraf berulang kali dibuka dengan konjungsi transisi ("${transMatch[0]}"). Variasikan pembuka paragraf dengan subjek argumen langsung.`,
+          matchedText: transMatch[0],
+          start: paraStart + leadSpace,
+          end: paraStart + leadSpace + transMatch[0].length,
+        });
+      }
+    }
+
+    // 3b. Word Echo (same meaningful word >= 4x in a single paragraph)
+    const wordPositions = new Map<string, Array<{ start: number; end: number; raw: string }>>();
+    const wordRe = /\b[a-zA-Z]{5,}\b/g;
+    let wm: RegExpExecArray | null;
+    while ((wm = wordRe.exec(para)) !== null) {
+      const lower = wm[0].toLowerCase();
+      if (INDONESIAN_STOPWORDS.has(lower)) continue;
+      const list = wordPositions.get(lower) ?? [];
+      list.push({ start: paraStart + wm.index, end: paraStart + wm.index + wm[0].length, raw: wm[0] });
+      wordPositions.set(lower, list);
+    }
+
+    for (const [word, occurrences] of wordPositions.entries()) {
+      if (occurrences.length >= 4) {
+        const lastOcc = occurrences[occurrences.length - 1];
+        const syns = ACADEMIC_SYNONYMS[word];
+        diagnostics.push({
+          id: `d-${++diagCounter}`,
+          category: 'style',
+          severity: 'info',
+          ruleId: 'style-word-echo',
+          title: `Repetisi Kata "${lastOcc.raw}" (${occurrences.length}× di 1 paragraf)`,
+          message: syns
+            ? `Kata "${lastOcc.raw}" diulang ${occurrences.length} kali dalam paragraf yang sama. Alternatif sinonim akademik: ${syns.join(', ')}.`
+            : `Kata "${lastOcc.raw}" diulang ${occurrences.length} kali dalam satu paragraf. Pertimbangkan menggunakan sinonim atau kata ganti agar lebih mengalir.`,
+          matchedText: lastOcc.raw,
+          suggestion: syns ? syns[0] : undefined,
+          start: lastOcc.start,
+          end: lastOcc.end,
+        });
+      }
+    }
+  }
+
+  // 4. Citation Checker: [@Key] or [@Key1; @Key2] + Cross-ref [[ref:id]]
+  const citedKeysSet = new Set<string>();
+  const orphanCitationsSet = new Set<string>();
+  const citeRegex = /\[@([A-Za-z0-9_-]+(?:\s*;\s*@[A-Za-z0-9_-]+)*)\]/g;
+  let citeMatch: RegExpExecArray | null;
+  while ((citeMatch = citeRegex.exec(plainText)) !== null) {
+    const fullMatch = citeMatch[0];
+    const keys = citeMatch[1]
+      .split(';')
+      .map((s) => s.trim().replace(/^@/, ''))
+      .filter(Boolean);
+
+    const missingKeys: string[] = [];
+    for (const k of keys) {
+      citedKeysSet.add(k);
+      if (!refKeySet.has(k)) {
+        missingKeys.push(k);
+        orphanCitationsSet.add(k);
+      }
+    }
+
+    if (missingKeys.length > 0) {
+      diagnostics.push({
+        id: `d-${++diagCounter}`,
+        category: 'citation',
+        severity: 'error',
+        ruleId: 'cite-orphan',
+        title: 'Sitasi Yatim (Tidak Ada di Daftar Pustaka)',
+        message: `Kunci referensi "${missingKeys.join(', ')}" dikutip di teks tetapi belum terdaftar di Daftar Pustaka.`,
+        matchedText: fullMatch,
+        start: citeMatch.index,
+        end: citeMatch.index + fullMatch.length,
+      });
+    }
+  }
+
+  // Cross-reference check [[ref:fig-id]]
+  const figRefRegex = /\[\[ref:([A-Za-z0-9_-]+)\]\]/g;
+  let figMatch: RegExpExecArray | null;
+  while ((figMatch = figRefRegex.exec(plainText)) !== null) {
+    const targetId = figMatch[1];
+    if (!figIdSet.has(targetId)) {
+      diagnostics.push({
+        id: `d-${++diagCounter}`,
+        category: 'citation',
+        severity: 'error',
+        ruleId: 'ref-figure-missing',
+        title: 'Rujukan Gambar/Tabel Tidak Ditemukan',
+        message: `ID rujukan "${targetId}" tidak ada di daftar Gambar & Tabel.`,
+        matchedText: figMatch[0],
+        start: figMatch.index,
+        end: figMatch.index + figMatch[0].length,
+      });
+    }
+  }
+
+  // 5. Sentences: Long Sentence + Uncited Claim Radar (Citation Needed)
+  const isResultsOrAbstract = /abstrak|bab iv|bab v|hasil|penutup|kesimpulan/i.test(
+    `${chapterId} ${chapterTitle}`
+  );
+  const claimTriggerRegex =
+    /\b(banyak penelitian|menurut para ahli|para ahli sepakat|penelitian terdahulu|studi sebelumnya|terbukti (meningkatkan|menurunkan)|secara signifikan|\d+(?:[.,]\d+)?%)\b/i;
+
+  const sentenceRegex = /[^.!?\n]+[.!?]?/g;
+  const sentenceLengths: number[] = [];
+  let sentMatch: RegExpExecArray | null;
+
+  while ((sentMatch = sentenceRegex.exec(plainText)) !== null) {
+    const rawSentence = sentMatch[0];
+    const trimmed = rawSentence.trim();
+    if (trimmed.length < 4) continue;
+
+    const words = trimmed.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w));
+    if (words.length >= 3) {
+      sentenceLengths.push(words.length);
+    }
+
+    const leadOffset = rawSentence.indexOf(trimmed);
+
+    // 5a. Long sentence (> 38 words)
+    if (words.length > 38) {
+      diagnostics.push({
+        id: `d-${++diagCounter}`,
+        category: 'style',
+        severity: 'info',
+        ruleId: 'style-long-sentence',
+        title: `Kalimat Terlalu Panjang (${words.length} kata)`,
+        message:
+          'Kalimat melebihi 38 kata sehingga sulit dibaca. Pertimbangkan memecahnya menjadi dua kalimat akademik yang lebih ringkas.',
+        matchedText: trimmed.slice(0, 60) + (trimmed.length > 60 ? '…' : ''),
+        start: sentMatch.index + leadOffset,
+        end: sentMatch.index + leadOffset + trimmed.length,
+      });
+    }
+
+    // 5b. Citation Needed Radar (Uncited factual/statistical claims in Intro/Lit Review/Methods)
+    if (!isResultsOrAbstract && words.length >= 6) {
+      const hasCitation = /\[@[A-Za-z0-9_-]+/.test(trimmed);
+      const claimMatch = trimmed.match(claimTriggerRegex);
+      if (!hasCitation && claimMatch) {
+        const triggerOffset = trimmed.indexOf(claimMatch[0]);
+        diagnostics.push({
+          id: `d-${++diagCounter}`,
+          category: 'claim',
+          severity: 'warning',
+          ruleId: 'claim-needs-citation',
+          title: 'Klaim Tanpa Bukti (Perlu Sitasi)',
+          message: `Kalimat ini memuat klaim/angka ("${claimMatch[0]}") tanpa rujukan [@KunciRef]. Tambahkan sitasi primer agar tidak dianggap opini tanpa dasar.`,
+          matchedText: claimMatch[0],
+          start: sentMatch.index + leadOffset + triggerOffset,
+          end: sentMatch.index + leadOffset + triggerOffset + claimMatch[0].length,
+        });
+      }
+    }
+  }
+
+  // 6. Duplicate consecutive word check
+  const dupWordRegex = /\b([a-zA-Z]{3,})\s+\1\b/gi;
+  let dupMatch: RegExpExecArray | null;
+  while ((dupMatch = dupWordRegex.exec(plainText)) !== null) {
+    diagnostics.push({
+      id: `d-${++diagCounter}`,
+      category: 'linter',
+      severity: 'error',
+      ruleId: 'eyd-dup-word',
+      title: 'Kata Ganda Tidak Sengaja',
+      message: `Kata "${dupMatch[1]}" tertulis dua kali berturut-turut.`,
+      matchedText: dupMatch[0],
+      suggestion: dupMatch[1],
+      start: dupMatch.index,
+      end: dupMatch.index + dupMatch[0].length,
+    });
+  }
+
+  // 7. Compute Metrics (Word Count, Burstiness, Lexical Diversity, Naturalness)
+  const allWords = plainText
+    .trim()
+    .split(/\s+/)
+    .filter((w) => /[A-Za-z0-9]/.test(w));
+  const wordCount = allWords.length;
+
+  const meaningfulWords = allWords
+    .map((w) => w.toLowerCase().replace(/[^a-z]/g, ''))
+    .filter((w) => w.length >= 4 && !INDONESIAN_STOPWORDS.has(w));
+  const uniqueMeaningful = new Set(meaningfulWords);
+  const lexicalDiversity =
+    meaningfulWords.length > 0
+      ? Math.round((uniqueMeaningful.size / meaningfulWords.length) * 100)
+      : 100;
+
+  const paragraphs = plainText
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const paragraphCount = paragraphs.length;
+  const sentenceCount = sentenceLengths.length;
+
+  const avgSentenceLength =
+    sentenceCount > 0
+      ? sentenceLengths.reduce((acc, v) => acc + v, 0) / sentenceCount
+      : 0;
+
+  let variance = 0;
+  if (sentenceCount > 1) {
+    variance =
+      sentenceLengths.reduce((acc, v) => acc + Math.pow(v - avgSentenceLength, 2), 0) /
+      sentenceCount;
+  }
+  const sentenceLengthStdDev = Math.sqrt(variance);
+
+  const cv = avgSentenceLength > 0 ? sentenceLengthStdDev / avgSentenceLength : 0;
+  const burstinessScore =
+    sentenceCount < 3 ? 75 : Math.round(clamp((cv / 0.55) * 100, 15, 100));
+
+  const slopCount = diagnostics.filter((d) => d.category === 'slop').length;
+  const linterCount = diagnostics.filter((d) => d.category === 'linter').length;
+  const citationErrorCount = diagnostics.filter((d) => d.category === 'citation').length;
+  const claimWarningCount = diagnostics.filter((d) => d.category === 'claim').length;
+
+  const slopPenalty = slopCount * 11;
+  const lowBurstinessPenalty =
+    sentenceCount >= 4 && burstinessScore < 45 ? (45 - burstinessScore) * 0.5 : 0;
+  const naturalnessScore = Math.round(clamp(100 - slopPenalty - lowBurstinessPenalty, 0, 100));
+
+  const academicScore = Math.round(
+    clamp(
+      100 - slopCount * 8 - linterCount * 6 - citationErrorCount * 12 - claimWarningCount * 5,
+      0,
+      100
+    )
+  );
+
+  const citedAll = new Set(payload.allCitedKeysAcrossDoc ?? Array.from(citedKeysSet));
+  const uncitedReferences = references
+    .map((r) => r.key)
+    .filter((key) => !citedAll.has(key));
+
+  diagnostics.sort((a, b) => a.start - b.start);
+
+  const metrics: AnalysisMetrics = {
+    wordCount,
+    sentenceCount,
+    paragraphCount,
+    avgSentenceLength: Number(avgSentenceLength.toFixed(1)),
+    sentenceLengthStdDev: Number(sentenceLengthStdDev.toFixed(1)),
+    burstinessScore,
+    naturalnessScore,
+    academicScore,
+    lexicalDiversity,
+    slopCount,
+    linterCount,
+    citationErrorCount,
+    claimWarningCount,
+    citedKeys: Array.from(citedKeysSet),
+    orphanCitations: Array.from(orphanCitationsSet),
+    uncitedReferences,
+  };
+
+  return {
+    chapterId,
+    diagnostics,
+    metrics,
+    durationMs: Number((performance.now() - t0).toFixed(2)),
+  };
+}

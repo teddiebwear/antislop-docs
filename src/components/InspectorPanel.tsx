@@ -1,0 +1,969 @@
+import React, { useState } from 'react';
+import {
+  Sparkles,
+  BookOpen,
+  Sliders,
+  AlertTriangle,
+  CheckCircle2,
+  Wand2,
+  Plus,
+  Trash2,
+  Zap,
+  FileCode2,
+  Image as ImageIcon,
+  Table as TableIcon,
+  SearchCheck,
+  ShieldAlert,
+  Loader2,
+} from 'lucide-react';
+import {
+  AnalysisResult,
+  Chapter,
+  CitationStyle,
+  DiagnosticItem,
+  FigureItem,
+  ReferenceItem,
+  ThesisMetadata,
+  VerificationStatus,
+} from '../types/thesis';
+import { formatReferenceEntry, parseBibTeX } from '../utils/citations';
+import { fetchReferenceByDoi, verifyReferenceOnline } from '../utils/crossref';
+import { computeNumberedFigures } from '../utils/figures';
+import { CAMPUS_PRESETS } from '../data/defaultThesis';
+
+export type InspectorTab = 'audit' | 'references' | 'media' | 'format';
+
+interface InspectorPanelProps {
+  activeTab: InspectorTab;
+  onChangeTab: (tab: InspectorTab) => void;
+  analysis: AnalysisResult | null;
+  isAnalyzing: boolean;
+  activeDiagnosticId: string | null;
+  enabledCategories: Record<string, boolean>;
+  onToggleCategory: (cat: string) => void;
+  onSelectDiagnostic: (diag: DiagnosticItem) => void;
+  onApplyFix: (diag: DiagnosticItem) => void;
+  references: ReferenceItem[];
+  figures: FigureItem[];
+  chapters: Chapter[];
+  activeChapterId: string;
+  metadata: ThesisMetadata;
+  onInsertCitation: (key: string) => void;
+  onInsertFigureRef: (figId: string) => void;
+  onAddReference: (ref: ReferenceItem) => void;
+  onUpdateReferenceStatus: (id: string, status: VerificationStatus) => void;
+  onDeleteReference: (id: string) => void;
+  onAddFigure: (fig: FigureItem) => void;
+  onDeleteFigure: (id: string) => void;
+  onUpdateMetadata: (patch: Partial<ThesisMetadata>) => void;
+}
+
+export const InspectorPanel: React.FC<InspectorPanelProps> = ({
+  activeTab,
+  onChangeTab,
+  analysis,
+  isAnalyzing,
+  activeDiagnosticId,
+  enabledCategories,
+  onToggleCategory,
+  onSelectDiagnostic,
+  onApplyFix,
+  references,
+  figures,
+  chapters,
+  activeChapterId,
+  metadata,
+  onInsertCitation,
+  onInsertFigureRef,
+  onAddReference,
+  onUpdateReferenceStatus,
+  onDeleteReference,
+  onAddFigure,
+  onDeleteFigure,
+  onUpdateMetadata,
+}) => {
+  // Reference form states
+  const [refMode, setRefMode] = useState<'doi' | 'manual' | 'bibtex'>('doi');
+  const [doiInput, setDoiInput] = useState('');
+  const [doiLoading, setDoiLoading] = useState(false);
+  const [doiMessage, setDoiMessage] = useState('');
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+
+  const [bibtexInput, setBibtexInput] = useState('');
+  const [bibtexError, setBibtexError] = useState('');
+
+  const [newKey, setNewKey] = useState('');
+  const [newAuthors, setNewAuthors] = useState('');
+  const [newYear, setNewYear] = useState('2025');
+  const [newTitle, setNewTitle] = useState('');
+  const [newSource, setNewSource] = useState('');
+
+  // Media (Figure/Table) form states
+  const [mediaKind, setMediaKind] = useState<'figure' | 'table'>('figure');
+  const [mediaCaption, setMediaCaption] = useState('');
+  const [mediaImageData, setMediaImageData] = useState<string | undefined>(undefined);
+  const [tableCsv, setTableCsv] = useState('Metrik, Baseline, Usulan\nF1-Score, 95.1%, 94.2%\nRAM, 512 MB, 302 MB');
+
+  const metrics = analysis?.metrics;
+  const numberedFigures = computeNumberedFigures(figures, chapters);
+
+  const visibleDiagnostics = (analysis?.diagnostics ?? []).filter(
+    (d) => enabledCategories[d.category] !== false
+  );
+
+  const handleDoiFetch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!doiInput.trim()) return;
+    setDoiLoading(true);
+    setDoiMessage('');
+    try {
+      const item = await fetchReferenceByDoi(doiInput);
+      if (!item) {
+        setDoiMessage('DOI tidak ditemukan di Crossref. Periksa kembali atau waspadai sitasi fiktif.');
+      } else {
+        onAddReference(item);
+        setDoiInput('');
+        setDoiMessage(`Berhasil ditambahkan & terverifikasi: @${item.key}`);
+      }
+    } catch {
+      setDoiMessage('Gagal terhubung ke Crossref (cek koneksi internet).');
+    } finally {
+      setDoiLoading(false);
+    }
+  };
+
+  const handleVerifyRef = async (ref: ReferenceItem) => {
+    setVerifyingId(ref.id);
+    const status = await verifyReferenceOnline(ref);
+    onUpdateReferenceStatus(ref.id, status);
+    setVerifyingId(null);
+  };
+
+  const handleManualAddRef = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newKey.trim() || !newTitle.trim() || !newAuthors.trim()) return;
+    onAddReference({
+      id: `ref-${Date.now()}`,
+      key: newKey.trim().replace(/\s+/g, ''),
+      authors: newAuthors.trim(),
+      year: newYear.trim() || '2025',
+      title: newTitle.trim(),
+      source: newSource.trim() || 'Jurnal Akademik',
+      type: 'journal',
+      verificationStatus: 'unverified',
+    });
+    setNewKey('');
+    setNewAuthors('');
+    setNewTitle('');
+    setNewSource('');
+  };
+
+  const handleImportBibtex = () => {
+    const parsed = parseBibTeX(bibtexInput);
+    if (!parsed) {
+      setBibtexError('Format BibTeX tidak valid. Pastikan ada @article{Key, title={...}}.');
+      return;
+    }
+    onAddReference({ ...parsed, verificationStatus: 'unverified' });
+    setBibtexInput('');
+    setBibtexError('');
+  };
+
+  const handleImageUpload = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setMediaImageData(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleAddMedia = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mediaCaption.trim()) return;
+    const id = `${mediaKind === 'figure' ? 'fig' : 'tab'}-${Date.now().toString(36)}`;
+
+    if (mediaKind === 'table') {
+      const lines = tableCsv
+        .split('\n')
+        .map((l) => l.split(',').map((c) => c.trim()))
+        .filter((r) => r.some(Boolean));
+      const headers = lines[0] ?? ['Kolom 1', 'Kolom 2'];
+      const rows = lines.slice(1);
+      onAddFigure({
+        id,
+        kind: 'table',
+        chapterId: activeChapterId,
+        caption: mediaCaption.trim(),
+        tableHeaders: headers,
+        tableRows: rows.length > 0 ? rows : [['-', '-']],
+      });
+    } else {
+      onAddFigure({
+        id,
+        kind: 'figure',
+        chapterId: activeChapterId,
+        caption: mediaCaption.trim(),
+        imageDataUrl: mediaImageData,
+      });
+    }
+    setMediaCaption('');
+    setMediaImageData(undefined);
+  };
+
+  const scoreColor = (score: number) => {
+    if (score >= 80) return 'text-emerald-700 bg-emerald-50 border-emerald-200';
+    if (score >= 60) return 'text-amber-700 bg-amber-50 border-amber-200';
+    return 'text-red-700 bg-red-50 border-red-200';
+  };
+
+  const categoryBadge = (cat: DiagnosticItem['category']) => {
+    switch (cat) {
+      case 'slop':
+        return 'bg-red-100 text-red-700 border-red-200';
+      case 'linter':
+        return 'bg-amber-100 text-amber-800 border-amber-200';
+      case 'citation':
+        return 'bg-violet-100 text-violet-800 border-violet-200';
+      case 'claim':
+        return 'bg-orange-100 text-orange-800 border-orange-200';
+      default:
+        return 'bg-sky-100 text-sky-800 border-sky-200';
+    }
+  };
+
+  const categoryLabel = (cat: DiagnosticItem['category']) => {
+    switch (cat) {
+      case 'slop':
+        return 'AI-Slop';
+      case 'linter':
+        return 'EYD / KBBI';
+      case 'citation':
+        return 'Sitasi';
+      case 'claim':
+        return 'Klaim';
+      default:
+        return 'Gaya';
+    }
+  };
+
+  return (
+    <aside className="no-print w-84 shrink-0 bg-[#F8F7F3] border-l border-stone-200/90 flex flex-col h-full">
+      {/* 4 Tabs */}
+      <div className="grid grid-cols-4 p-1.5 gap-1 bg-[#EFECE5] border-b border-stone-200/90">
+        {[
+          { id: 'audit' as const, label: 'Audit', icon: Sparkles },
+          { id: 'references' as const, label: 'Sitasi', icon: BookOpen },
+          { id: 'media' as const, label: 'Media', icon: ImageIcon },
+          { id: 'format' as const, label: 'Format', icon: Sliders },
+        ].map((t) => {
+          const Icon = t.icon;
+          const active = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onChangeTab(t.id)}
+              className={`flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+                active
+                  ? 'bg-white text-stone-900 shadow-xs'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: ANTI-SLOP, CLAIMS & ACADEMIC LINTER */}
+      {activeTab === 'audit' && (
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+          {/* Score Cards */}
+          <div className="grid grid-cols-3 gap-1.5">
+            <div
+              className={`rounded-xl border p-2 ${scoreColor(metrics?.naturalnessScore ?? 100)}`}
+            >
+              <div className="text-[9px] font-semibold uppercase tracking-wider opacity-80">
+                Kealamian
+              </div>
+              <div className="text-xl font-bold font-mono mt-0.5">
+                {metrics?.naturalnessScore ?? 100}
+              </div>
+              <div className="text-[9px] opacity-80 truncate">
+                {metrics?.slopCount ?? 0} slop
+              </div>
+            </div>
+
+            <div
+              className={`rounded-xl border p-2 ${scoreColor(metrics?.burstinessScore ?? 75)}`}
+            >
+              <div className="text-[9px] font-semibold uppercase tracking-wider opacity-80">
+                Burstiness
+              </div>
+              <div className="text-xl font-bold font-mono mt-0.5">
+                {metrics?.burstinessScore ?? 75}
+              </div>
+              <div className="text-[9px] opacity-80 truncate">
+                ~{metrics?.avgSentenceLength ?? 0} kata
+              </div>
+            </div>
+
+            <div
+              className={`rounded-xl border p-2 ${scoreColor(metrics?.lexicalDiversity ?? 80)}`}
+            >
+              <div className="text-[9px] font-semibold uppercase tracking-wider opacity-80">
+                Kosakata
+              </div>
+              <div className="text-xl font-bold font-mono mt-0.5">
+                {metrics?.lexicalDiversity ?? 100}
+                <span className="text-[10px]">%</span>
+              </div>
+              <div className="text-[9px] opacity-80 truncate">Keragaman</div>
+            </div>
+          </div>
+
+          {/* Add-on Layer Toggles */}
+          <div className="bg-white rounded-xl border border-stone-200/90 p-2.5">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[11px] font-semibold text-stone-700">
+                Add-on Aktif
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono text-stone-400">
+                <Zap className="w-3 h-3 text-amber-500" />
+                {isAnalyzing ? 'Menganalisis…' : `${analysis?.durationMs ?? 0} ms`}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { key: 'slop', label: 'AI-Slop', dot: 'bg-red-500' },
+                { key: 'claim', label: 'Klaim', dot: 'bg-orange-500' },
+                { key: 'linter', label: 'EYD', dot: 'bg-amber-500' },
+                { key: 'citation', label: 'Sitasi', dot: 'bg-violet-500' },
+                { key: 'style', label: 'Gaya', dot: 'bg-sky-500' },
+              ].map((item) => {
+                const enabled = enabledCategories[item.key] !== false;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => onToggleCategory(item.key)}
+                    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-medium border transition-all cursor-pointer ${
+                      enabled
+                        ? 'bg-stone-900 text-white border-stone-900'
+                        : 'bg-stone-100 text-stone-500 border-stone-200'
+                    }`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${item.dot}`} />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Diagnostics List */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 px-0.5">
+              Temuan Bab Ini ({visibleDiagnostics.length})
+            </div>
+
+            {visibleDiagnostics.length === 0 ? (
+              <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-xl p-4 text-center">
+                <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto mb-1.5" />
+                <div className="text-xs font-semibold text-emerald-900">
+                  Naskah Bersih!
+                </div>
+                <p className="text-[11px] text-emerald-700 mt-0.5">
+                  Tidak ada frasa AI-slop, klaim tanpa sitasi, atau kesalahan EYD di bab ini.
+                </p>
+              </div>
+            ) : (
+              visibleDiagnostics.map((diag) => {
+                const isSelected = activeDiagnosticId === diag.id;
+                return (
+                  <div
+                    key={diag.id}
+                    onClick={() => onSelectDiagnostic(diag)}
+                    className={`rounded-xl border p-3 bg-white transition-all cursor-pointer ${
+                      isSelected
+                        ? 'ring-2 ring-amber-400 border-amber-300 shadow-xs'
+                        : 'border-stone-200/90 hover:border-stone-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span
+                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${categoryBadge(
+                          diag.category
+                        )}`}
+                      >
+                        {categoryLabel(diag.category)}
+                      </span>
+                      <AlertTriangle className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                    </div>
+                    <div className="text-xs font-semibold text-stone-900">
+                      {diag.title}
+                    </div>
+                    <div className="mt-1 px-2 py-1 rounded bg-stone-100 font-mono text-[11px] text-stone-700 break-words">
+                      “{diag.matchedText}”
+                    </div>
+                    <p className="text-[11px] text-stone-600 mt-1.5 leading-relaxed">
+                      {diag.message}
+                    </p>
+                    {diag.suggestion && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onApplyFix(diag);
+                        }}
+                        className="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                      >
+                        <Wand2 className="w-3 h-3" />
+                        Ganti menjadi “{diag.suggestion}”
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: REFERENCES, DOI AUTO-FILL & ANTI-HALLUCINATION VERIFIER */}
+      {activeTab === 'references' && (
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+          {/* Style Switcher */}
+          <div className="flex items-center justify-between bg-white p-2.5 rounded-xl border border-stone-200/90">
+            <span className="text-xs font-medium text-stone-700">Gaya Sitasi</span>
+            <div className="flex rounded-lg bg-stone-100 p-0.5">
+              {(['APA', 'IEEE'] as CitationStyle[]).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => onUpdateMetadata({ citationStyle: st })}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                    metadata.citationStyle === st
+                      ? 'bg-stone-900 text-white'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Orphan Citations Alert */}
+          {(metrics?.orphanCitations.length ?? 0) > 0 && (
+            <div className="rounded-xl bg-violet-50 border border-violet-200 p-2.5 text-[11px] text-violet-900">
+              <div className="font-semibold mb-0.5">Sitasi Yatim Terdeteksi:</div>
+              <p>
+                Kunci{' '}
+                <span className="font-mono font-semibold">
+                  {metrics?.orphanCitations.join(', ')}
+                </span>{' '}
+                belum ada di Daftar Pustaka.
+              </p>
+            </div>
+          )}
+
+          {/* Mode Selector: DOI / Manual / BibTeX */}
+          <div className="grid grid-cols-3 gap-1 bg-stone-200/70 p-1 rounded-lg">
+            {[
+              { id: 'doi' as const, label: 'Auto DOI' },
+              { id: 'manual' as const, label: 'Manual' },
+              { id: 'bibtex' as const, label: 'BibTeX' },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setRefMode(m.id)}
+                className={`py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                  refMode === m.id ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {refMode === 'doi' && (
+            <form
+              onSubmit={handleDoiFetch}
+              className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2"
+            >
+              <div className="text-[11px] font-semibold text-stone-700">
+                Ambil & Verifikasi via DOI (Crossref)
+              </div>
+              <input
+                type="text"
+                placeholder="Contoh: 10.1109/EDGE.2022.00024"
+                value={doiInput}
+                onChange={(e) => setDoiInput(e.target.value)}
+                className="w-full text-xs font-mono px-2.5 py-1.5 rounded-md border border-stone-200 focus:outline-none focus:ring-1 focus:ring-stone-400"
+              />
+              <button
+                type="submit"
+                disabled={doiLoading}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+              >
+                {doiLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <SearchCheck className="w-3.5 h-3.5" />
+                )}
+                {doiLoading ? 'Mencari di Crossref…' : 'Ambil Metadata DOI'}
+              </button>
+              {doiMessage && (
+                <div className="text-[11px] text-stone-600 leading-snug">{doiMessage}</div>
+              )}
+            </form>
+          )}
+
+          {refMode === 'bibtex' && (
+            <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2">
+              <textarea
+                rows={4}
+                value={bibtexInput}
+                onChange={(e) => setBibtexInput(e.target.value)}
+                placeholder={'@article{Wibowo2025,\n  author={Wibowo, A.},\n  title={Standarisasi Log},\n  journal={Jurnal TI},\n  year={2025}\n}'}
+                className="w-full text-[11px] font-mono p-2 rounded-lg border border-stone-200 focus:outline-none focus:ring-1 focus:ring-stone-400"
+              />
+              {bibtexError && <div className="text-[11px] text-red-600">{bibtexError}</div>}
+              <button
+                type="button"
+                onClick={handleImportBibtex}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-stone-900 text-white text-xs font-medium hover:bg-stone-800 cursor-pointer"
+              >
+                <FileCode2 className="w-3.5 h-3.5" />
+                Simpan dari BibTeX
+              </button>
+            </div>
+          )}
+
+          {refMode === 'manual' && (
+            <form
+              onSubmit={handleManualAddRef}
+              className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2"
+            >
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  placeholder="Kunci (Wibowo2025)"
+                  value={newKey}
+                  onChange={(e) => setNewKey(e.target.value)}
+                  className="text-xs px-2 py-1.5 rounded-md border border-stone-200"
+                />
+                <input
+                  type="text"
+                  placeholder="Tahun (2025)"
+                  value={newYear}
+                  onChange={(e) => setNewYear(e.target.value)}
+                  className="text-xs px-2 py-1.5 rounded-md border border-stone-200"
+                />
+              </div>
+              <input
+                type="text"
+                placeholder="Penulis (mis. Wibowo, A.)"
+                value={newAuthors}
+                onChange={(e) => setNewAuthors(e.target.value)}
+                className="w-full text-xs px-2 py-1.5 rounded-md border border-stone-200"
+              />
+              <input
+                type="text"
+                placeholder="Judul Artikel / Buku"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                className="w-full text-xs px-2 py-1.5 rounded-md border border-stone-200"
+              />
+              <input
+                type="text"
+                placeholder="Jurnal / Penerbit"
+                value={newSource}
+                onChange={(e) => setNewSource(e.target.value)}
+                className="w-full text-xs px-2 py-1.5 rounded-md border border-stone-200"
+              />
+              <button
+                type="submit"
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-medium cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Referensi
+              </button>
+            </form>
+          )}
+
+          {/* Reference List */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+              Daftar Pustaka ({references.length})
+            </div>
+            {references.map((ref, idx) => (
+              <div
+                key={ref.id}
+                className="bg-white rounded-xl border border-stone-200/90 p-2.5 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-mono text-[11px] font-semibold text-violet-700 bg-violet-50 px-1.5 py-0.5 rounded truncate">
+                      @{ref.key}
+                    </span>
+                    {ref.verificationStatus === 'verified' && (
+                      <span
+                        title="Terverifikasi di Crossref"
+                        className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"
+                      >
+                        <CheckCircle2 className="w-3 h-3" /> Valid
+                      </span>
+                    )}
+                    {ref.verificationStatus === 'not_found' && (
+                      <span
+                        title="Tidak ditemukan di Crossref — periksa kemungkinan sitasi halusinasi AI"
+                        className="inline-flex items-center gap-0.5 text-[10px] font-medium text-red-700 bg-red-50 px-1.5 py-0.5 rounded"
+                      >
+                        <ShieldAlert className="w-3 h-3" /> Cek!
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleVerifyRef(ref)}
+                      disabled={verifyingId === ref.id}
+                      title="Verifikasi ke Crossref (Anti-Halusinasi)"
+                      className="p-1 rounded hover:bg-stone-100 text-stone-500 hover:text-emerald-700 cursor-pointer"
+                    >
+                      {verifyingId === ref.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <SearchCheck className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onInsertCitation(ref.key)}
+                      className="text-[11px] font-medium px-2 py-0.5 rounded bg-stone-900 text-white hover:bg-stone-700 cursor-pointer"
+                    >
+                      + Sitasi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteReference(ref.id)}
+                      title="Hapus Referensi"
+                      className="p-1 text-stone-400 hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-stone-600 leading-relaxed">
+                  {formatReferenceEntry(ref, metadata.citationStyle, idx)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: FIGURES & TABLES (DYNAMIC CROSS-REFERENCE) */}
+      {activeTab === 'media' && (
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+          <form
+            onSubmit={handleAddMedia}
+            className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-stone-700">
+                Tambah ke Bab Aktif
+              </span>
+              <div className="flex rounded-md bg-stone-100 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setMediaKind('figure')}
+                  className={`px-2 py-0.5 text-[10px] font-semibold rounded cursor-pointer ${
+                    mediaKind === 'figure' ? 'bg-stone-900 text-white' : 'text-stone-600'
+                  }`}
+                >
+                  Gambar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMediaKind('table')}
+                  className={`px-2 py-0.5 text-[10px] font-semibold rounded cursor-pointer ${
+                    mediaKind === 'table' ? 'bg-stone-900 text-white' : 'text-stone-600'
+                  }`}
+                >
+                  Tabel
+                </button>
+              </div>
+            </div>
+
+            <input
+              type="text"
+              placeholder={
+                mediaKind === 'figure'
+                  ? 'Judul Gambar (mis. Diagram Alur Sistem)'
+                  : 'Judul Tabel (mis. Hasil Pengujian Akurasi)'
+              }
+              value={mediaCaption}
+              onChange={(e) => setMediaCaption(e.target.value)}
+              className="w-full text-xs px-2.5 py-1.5 rounded-md border border-stone-200"
+            />
+
+            {mediaKind === 'figure' ? (
+              <div className="space-y-1">
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleImageUpload(f);
+                  }}
+                  className="w-full text-[11px] text-stone-500 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[11px] file:bg-stone-100 file:text-stone-700"
+                />
+                {mediaImageData && (
+                  <img
+                    src={mediaImageData}
+                    alt="Preview"
+                    className="w-full h-24 object-contain rounded border border-stone-200 bg-stone-50"
+                  />
+                )}
+              </div>
+            ) : (
+              <div>
+                <label className="block text-[10px] text-stone-500 mb-0.5">
+                  Data Tabel (pisahkan kolom dengan koma)
+                </label>
+                <textarea
+                  rows={3}
+                  value={tableCsv}
+                  onChange={(e) => setTableCsv(e.target.value)}
+                  className="w-full text-[11px] font-mono p-2 rounded-md border border-stone-200"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-medium cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Simpan {mediaKind === 'figure' ? 'Gambar' : 'Tabel'}
+            </button>
+          </form>
+
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+              Daftar Gambar & Tabel ({numberedFigures.length})
+            </div>
+            {numberedFigures.map((fig) => (
+              <div
+                key={fig.id}
+                className="bg-white rounded-xl border border-stone-200/90 p-2.5 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-stone-800">
+                    {fig.kind === 'figure' ? (
+                      <ImageIcon className="w-3.5 h-3.5 text-amber-600" />
+                    ) : (
+                      <TableIcon className="w-3.5 h-3.5 text-sky-600" />
+                    )}
+                    {fig.numberLabel}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onInsertFigureRef(fig.id)}
+                      className="text-[10px] font-medium px-2 py-0.5 rounded bg-stone-900 text-white hover:bg-stone-700 cursor-pointer"
+                    >
+                      + Rujuk
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteFigure(fig.id)}
+                      className="p-1 text-stone-400 hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-stone-600 leading-snug">{fig.caption}</p>
+                {fig.imageDataUrl && (
+                  <img
+                    src={fig.imageDataUrl}
+                    alt={fig.caption}
+                    className="w-full h-20 object-contain rounded border border-stone-100 bg-stone-50"
+                  />
+                )}
+                <div className="text-[10px] font-mono text-stone-400">
+                  Tag: [[ref:{fig.id}]]
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: THESIS FORMAT, CAMPUS PRESETS & COVER */}
+      {activeTab === 'format' && (
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+          {/* Campus Presets */}
+          <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2">
+            <div className="text-xs font-semibold text-stone-800">
+              Preset Format Kampus
+            </div>
+            <div className="space-y-1.5">
+              {CAMPUS_PRESETS.map((preset) => {
+                const active = metadata.campusPreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onUpdateMetadata(preset.patch)}
+                    className={`w-full text-left p-2 rounded-lg border transition-all cursor-pointer ${
+                      active
+                        ? 'bg-stone-900 text-white border-stone-900'
+                        : 'bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-800'
+                    }`}
+                  >
+                    <div className="text-[11px] font-semibold">{preset.name}</div>
+                    <div
+                      className={`text-[10px] mt-0.5 ${
+                        active ? 'text-stone-300' : 'text-stone-500'
+                      }`}
+                    >
+                      {preset.description}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2.5">
+            <div className="text-xs font-semibold text-stone-800">
+              Identitas & Halaman Sampul
+            </div>
+            {(
+              [
+                ['Judul Skripsi', 'title'],
+                ['Nama Penulis', 'author'],
+                ['NIM', 'nim'],
+                ['Program Studi', 'programStudy'],
+                ['Fakultas', 'faculty'],
+                ['Universitas', 'university'],
+                ['Pembimbing I', 'advisor1'],
+                ['Pembimbing II', 'advisor2'],
+                ['Tahun', 'year'],
+              ] as const
+            ).map(([label, field]) => (
+              <div key={field}>
+                <label className="block text-[11px] text-stone-500 mb-0.5">
+                  {label}
+                </label>
+                {field === 'title' ? (
+                  <textarea
+                    rows={3}
+                    value={metadata[field]}
+                    onChange={(e) => onUpdateMetadata({ [field]: e.target.value })}
+                    className="w-full text-xs px-2.5 py-1.5 rounded-md border border-stone-200 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    value={metadata[field]}
+                    onChange={(e) => onUpdateMetadata({ [field]: e.target.value })}
+                    className="w-full text-xs px-2.5 py-1.5 rounded-md border border-stone-200 focus:outline-none focus:ring-1 focus:ring-stone-400"
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2.5">
+            <div className="text-xs font-semibold text-stone-800">
+              Kustomisasi Ekspor DOCX (A4)
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] text-stone-500 mb-0.5">Font</label>
+                <select
+                  value={metadata.fontFamily}
+                  onChange={(e) =>
+                    onUpdateMetadata({
+                      fontFamily: e.target.value as ThesisMetadata['fontFamily'],
+                    })
+                  }
+                  className="w-full text-xs px-2 py-1.5 rounded-md border border-stone-200 bg-white"
+                >
+                  <option value="Times New Roman">Times New Roman</option>
+                  <option value="Georgia">Georgia</option>
+                  <option value="Calibri">Calibri</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-stone-500 mb-0.5">Spasi</label>
+                <select
+                  value={metadata.lineSpacing}
+                  onChange={(e) =>
+                    onUpdateMetadata({
+                      lineSpacing: Number(e.target.value) as ThesisMetadata['lineSpacing'],
+                    })
+                  }
+                  className="w-full text-xs px-2 py-1.5 rounded-md border border-stone-200 bg-white"
+                >
+                  <option value={1.5}>1.5 (Standar)</option>
+                  <option value={2.0}>2.0 (Ganda)</option>
+                  <option value={1.15}>1.15 (Ringkas)</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-stone-500 mb-1">
+                Margin Halaman (cm) — Romawi (Awal) & Arab (Bab)
+              </label>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(
+                  [
+                    ['Atas', 'top'],
+                    ['Kiri', 'left'],
+                    ['Bawah', 'bottom'],
+                    ['Kanan', 'right'],
+                  ] as const
+                ).map(([lbl, side]) => (
+                  <div key={side}>
+                    <span className="block text-[10px] text-stone-400 text-center">
+                      {lbl}
+                    </span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={1}
+                      max={6}
+                      value={metadata.marginsCm[side]}
+                      onChange={(e) =>
+                        onUpdateMetadata({
+                          marginsCm: {
+                            ...metadata.marginsCm,
+                            [side]: Number(e.target.value) || 3,
+                          },
+                        })
+                      }
+                      className="w-full text-center font-mono text-xs py-1 rounded border border-stone-200"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+};

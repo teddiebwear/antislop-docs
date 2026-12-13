@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f4f3ee;
+    color: #1c1b18;
+  }
+}
+
+/* Academic Paper Styling inside TipTap */
+.thesis-paper {
+  font-family: 'Newsreader', 'Times New Roman', Georgia, serif;
+  font-size: 16.5px;
+  line-height: 1.75;
+  color: #1a1917;
+}
+
+.thesis-paper .ProseMirror {
+  outline: none;
+  min-height: 68vh;
+}
+
+.thesis-paper .ProseMirror p {
+  margin-bottom: 0.9em;
+  text-align: justify;
+  text-indent: 2em;
+}
+
+.thesis-paper .ProseMirror h1 {
+  font-family: 'Newsreader', 'Times New Roman', serif;
+  font-size: 1.55em;
+  font-weight: 700;
+  text-align: center;
+  margin-top: 0.5em;
+  margin-bottom: 1em;
+  letter-spacing: 0.02em;
+}
+
+.thesis-paper .ProseMirror h2 {
+  font-family: 'Newsreader', 'Times New Roman', serif;
+  font-size: 1.22em;
+  font-weight: 700;
+  margin-top: 1.5em;
+  margin-bottom: 0.5em;
+  color: #111110;
+}
+
+.thesis-paper .ProseMirror h3 {
+  font-family: 'Newsreader', 'Times New Roman', serif;
+  font-size: 1.08em;
+  font-weight: 600;
+  margin-top: 1.2em;
+  margin-bottom: 0.4em;
+}
+
+.thesis-paper .ProseMirror ul,
+.thesis-paper .ProseMirror ol {
+  margin-left: 1.75em;
+  margin-bottom: 1em;
+}
+
+.thesis-paper .ProseMirror ul {
+  list-style-type: disc;
+}
+
+.thesis-paper .ProseMirror ol {
+  list-style-type: decimal;
+}
+
+.thesis-paper .ProseMirror li p {
+  text-indent: 0;
+  margin-bottom: 0.35em;
+}
+
+.thesis-paper .ProseMirror blockquote {
+  border-left: 3px solid #d4cfc4;
+  padding-left: 1rem;
+  margin: 1rem 0 1rem 1rem;
+  color: #4b4841;
+  font-style: italic;
+}
+
+.thesis-paper .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: #a8a29e;
+  pointer-events: none;
+  height: 0;
+  text-indent: 0;
+}
+
+/* Inline Diagnostic Decorations (Anti-Slop, EYD Linter, Citation, Style) */
+.diag-slop {
+  background-color: rgba(239, 68, 68, 0.12);
+  border-bottom: 2px wavy #dc2626;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.diag-slop:hover {
+  background-color: rgba(239, 68, 68, 0.24);
+}
+
+.diag-linter {
+  background-color: rgba(245, 158, 11, 0.13);
+  border-bottom: 2px wavy #d97706;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.diag-linter:hover {
+  background-color: rgba(245, 158, 11, 0.25);
+}
+
+.diag-citation {
+  background-color: rgba(124, 58, 237, 0.12);
+  border-bottom: 2px dashed #7c3aed;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.diag-citation:hover {
+  background-color: rgba(124, 58, 237, 0.24);
+}
+
+.diag-claim {
+  background-color: rgba(234, 88, 12, 0.11);
+  border-bottom: 2px dashed #ea580c;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.diag-claim:hover {
+  background-color: rgba(234, 88, 12, 0.22);
+}
+
+.diag-style {
+  background-color: rgba(14, 165, 233, 0.1);
+  border-bottom: 2px dotted #0284c7;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.diag-active {
+  background-color: rgba(251, 191, 36, 0.45) !important;
+  outline: 2px solid #f59e0b;
+  border-radius: 3px;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d6d3cb;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b5b0a4;
+}
+
+/* Print / PDF Export Layout (A4 with Indonesian thesis 4-4-3-3cm margins) */
+@media print {
+  @page {
+    size: A4;
+    margin: 4cm 3cm 3cm 4cm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-chapter-break {
+    page-break-before: always;
+  }
+
+  .print-thesis-body {
+    font-family: 'Times New Roman', Times, serif !important;
+    font-size: 12pt !important;
+    line-height: 1.5 !important;
+    color: #000 !important;
+  }
+
+  .print-thesis-body p {
+    text-align: justify;
+    text-indent: 1.25cm;
+    margin-bottom: 6pt;
+  }
+
+  .print-thesis-body h1 {
+    font-size: 14pt;
+    font-weight: bold;
+    text-align: center;
+    margin-bottom: 18pt;
+  }
+
+  .print-thesis-body h2 {
+    font-size: 12pt;
+    font-weight: bold;
+    margin-top: 14pt;
+    margin-bottom: 6pt;
+  }
+}
