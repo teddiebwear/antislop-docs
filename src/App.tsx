@@ -57,6 +57,7 @@ import { SnapshotModal } from './components/SnapshotModal';
 import { PomodoroWidget } from './components/PomodoroWidget';
 import { ConfirmDialogState, ConfirmModal } from './components/ConfirmModal';
 import { AddonTemplateModal } from './components/AddonTemplateModal';
+import { OfficeMenuBar } from './components/OfficeMenuBar';
 
 function countWordsFromHtml(html: string): number {
   const text = html.replace(/<[^>]+>/g, ' ').trim();
@@ -89,6 +90,8 @@ export function App() {
   });
 
   const [zenMode, setZenMode] = useState(false);
+  const [showLeftSidebar, setShowLeftSidebar] = useState(true);
+  const [showRightInspector, setShowRightInspector] = useState(true);
   const [showAlignment, setShowAlignment] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [addonsModalTab, setAddonsModalTab] = useState<'templates' | 'addons' | null>(null);
@@ -474,7 +477,60 @@ export function App() {
     [thesis.chapters, activeChapterId]
   );
 
-  // Import DOCX / TXT / MD with automatic format detection
+  // Open / Add File (.docx, .txt, .md) as a brand-new document with Auto-Detect
+  const handleOpenFileAsNewDoc = useCallback(async (file: File) => {
+    try {
+      const imported = await importDocxFile(file);
+      const cleanTitle = file.name.replace(/\.(docx|txt|md)$/i, '').trim() || 'DOKUMEN IMPOR';
+      const firstChapter: Chapter = {
+        id: `sec-${Date.now().toString(36)}`,
+        title: cleanTitle.toUpperCase(),
+        kind: 'chapter',
+        targetWords: 500,
+        content: imported.html,
+      };
+      const detected = detectDocumentFormat([firstChapter], cleanTitle);
+      const typePatch = getMetadataPatchForDocumentType(detected.detectedType);
+      const info = DOCUMENT_TYPE_REGISTRY[detected.detectedType];
+
+      const newDoc: ThesisDocument = {
+        ...DEFAULT_THESIS,
+        id: `doc-${Date.now().toString(36)}`,
+        updatedAt: new Date().toISOString(),
+        metadata: {
+          ...DEFAULT_THESIS.metadata,
+          ...typePatch,
+          title: cleanTitle,
+          enabledAddons: [...info.defaultAddons],
+          marginsCm:
+            detected.detectedType === 'skripsi'
+              ? { top: 4, left: 4, bottom: 3, right: 3 }
+              : { top: 2.5, left: 2.5, bottom: 2.5, right: 2.5 },
+          lineSpacing: detected.detectedType === 'skripsi' ? 1.5 : 1.15,
+        },
+        chapters: [firstChapter],
+        references: [],
+        figures: [],
+        ignoredDiagnostics: [],
+      };
+
+      const saved = await createProjectFromDocumentAsync(newDoc);
+      const updatedList = await listProjectsAsync();
+      setProjects(updatedList);
+      setThesis(saved);
+      setSnapshots([]);
+      setActiveChapterId(firstChapter.id);
+      setInspectorTab('audit');
+      setSaveState({
+        status: 'saved',
+        label: `Dibuka (${info.shortLabel}): ${imported.fileName}`,
+      });
+    } catch {
+      alert('Gagal membuka file. Pastikan file .docx/.txt/.md tidak rusak atau terenkripsi.');
+    }
+  }, []);
+
+  // Import DOCX / TXT / MD into active section with automatic format detection
   const handleImportDocx = useCallback(
     async (file: File) => {
       try {
@@ -731,8 +787,47 @@ export function App() {
     const blob = new Blob([JSON.stringify(thesis, null, 2)], {
       type: 'application/json;charset=utf-8',
     });
-    saveAs(blob, `backup-skripsi-${thesis.metadata.year}.json`);
+    saveAs(blob, `backup-dokumen-${thesis.metadata.year}.json`);
   };
+
+  const handleExportMarkdown = () => {
+    const md = thesis.chapters
+      .map((ch) => {
+        const heading = ch.subtitle ? `# ${ch.title} — ${ch.subtitle}` : `# ${ch.title}`;
+        return `${heading}\n\n${htmlToPlainText(ch.content)}`;
+      })
+      .join('\n\n---\n\n');
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const safeName = (thesis.metadata.title || 'dokumen')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 40);
+    saveAs(blob, `${safeName || 'dokumen'}.md`);
+  };
+
+  const handleExportPlainText = () => {
+    const txt = thesis.chapters
+      .map((ch) => {
+        const heading = ch.subtitle ? `${ch.title} — ${ch.subtitle}` : ch.title;
+        return `${heading}\n${'='.repeat(heading.length)}\n\n${htmlToPlainText(ch.content)}`;
+      })
+      .join('\n\n\n');
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const safeName = (thesis.metadata.title || 'dokumen')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 40);
+    saveAs(blob, `${safeName || 'dokumen'}.txt`);
+  };
+
+  const handleQuickSaveSnapshot = useCallback(() => {
+    const label = `Simpan ${new Date().toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    })}`;
+    handleSaveSnapshot(label);
+    setSaveState({ status: 'saved', label: `Snapshot tersimpan (${label})` });
+  }, [handleSaveSnapshot]);
 
   const handleResetDemo = () => {
     setConfirmDialog({
@@ -751,11 +846,67 @@ export function App() {
     });
   };
 
+  const fixableDiagnostics = useMemo(
+    () =>
+      (analysis?.diagnostics ?? []).filter(
+        (d) => enabledCategories[d.category] !== false && d.suggestion !== undefined
+      ),
+    [analysis?.diagnostics, enabledCategories]
+  );
+
   return (
     <>
-      <div className="no-print flex h-screen w-screen overflow-hidden bg-[#F4F3EE]">
-        {/* Left Sidebar (hidden in Zen Mode) */}
+      <div className="no-print flex flex-col h-screen w-screen overflow-hidden bg-[#F4F3EE]">
+        {/* Classic Office Word Processor Menu Bar */}
         {!zenMode && (
+          <OfficeMenuBar
+            zenMode={zenMode}
+            showLeftSidebar={showLeftSidebar}
+            showRightInspector={showRightInspector}
+            fixableCount={fixableDiagnostics.length}
+            onNewBlankDoc={() => handleCreateProject('Dokumen Baru')}
+            onOpenTemplates={() => setAddonsModalTab('templates')}
+            onOpenAddons={() => setAddonsModalTab('addons')}
+            onOpenFileAsNewDoc={handleOpenFileAsNewDoc}
+            onImportFileToActive={handleImportDocx}
+            onImportJson={handleImportJson}
+            onQuickSaveSnapshot={handleQuickSaveSnapshot}
+            onExportDocx={handleExportDocx}
+            onExportMarkdown={handleExportMarkdown}
+            onExportPlainText={handleExportPlainText}
+            onExportJson={handleExportJson}
+            onPrintPdf={handlePrintPdf}
+            onResetDemo={handleResetDemo}
+            onFixAll={() => handleApplyAllFixes(fixableDiagnostics)}
+            onToggleZen={() => setZenMode((z) => !z)}
+            onToggleLeftSidebar={() => setShowLeftSidebar((v) => !v)}
+            onToggleRightInspector={() => setShowRightInspector((v) => !v)}
+            onAddChapter={handleAddChapter}
+            onOpenMediaTab={() => {
+              setShowRightInspector(true);
+              setInspectorTab('media');
+            }}
+            onOpenCitationTab={() => {
+              setShowRightInspector(true);
+              setInspectorTab('references');
+            }}
+            onOpenFormatTab={() => {
+              setShowRightInspector(true);
+              setInspectorTab('format');
+            }}
+            onOpenAuditTab={() => {
+              setShowRightInspector(true);
+              setInspectorTab('audit');
+            }}
+            onOpenAlignment={() => setShowAlignment(true)}
+            onOpenSnapshots={() => setShowSnapshots(true)}
+            editorHandleRef={editorHandleRef}
+          />
+        )}
+
+        <div className="flex flex-1 min-h-0 overflow-hidden">
+          {/* Left Sidebar (hidden in Zen Mode or toggled off) */}
+          {!zenMode && showLeftSidebar && (
           <ChapterSidebar
             projects={projects}
             activeProjectId={thesis.id}
@@ -895,8 +1046,8 @@ export function App() {
           </div>
         </main>
 
-        {/* Right Sidebar (hidden in Zen Mode) */}
-        {!zenMode && (
+        {/* Right Sidebar (hidden in Zen Mode or toggled off) */}
+        {!zenMode && showRightInspector && (
           <InspectorPanel
             activeTab={inspectorTab}
             onChangeTab={setInspectorTab}
@@ -939,6 +1090,7 @@ export function App() {
             onUpdateMetadata={handleUpdateMetadata}
           />
         )}
+        </div>
       </div>
 
       {/* Add-on & Template Gallery Modal */}

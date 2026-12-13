@@ -68,6 +68,29 @@ export interface EditorHandle {
   insertCitation: (refKey: string) => void;
   insertRawText: (text: string) => void;
   replaceChapterHtml: (html: string) => void;
+  openFindReplace: () => void;
+  copyCleanText: () => void;
+  adjustZoom: (deltaOrReset: 'in' | 'out' | 'reset') => void;
+  execFormat: (
+    cmd:
+      | 'undo'
+      | 'redo'
+      | 'bold'
+      | 'italic'
+      | 'underline'
+      | 'strike'
+      | 'highlight'
+      | 'superscript'
+      | 'subscript'
+      | 'clearFormat'
+      | 'alignLeft'
+      | 'alignCenter'
+      | 'alignRight'
+      | 'alignJustify'
+      | 'blockquote'
+      | 'hr'
+      | 'table'
+  ) => void;
 }
 
 interface ThesisEditorProps {
@@ -316,6 +339,78 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
         editor.commands.setContent(html, true);
         const { plainText } = extractTextWithPosMap(editor.state.doc);
         onChangeContent(editor.getHTML(), plainText);
+      },
+      openFindReplace() {
+        setShowFindBar(true);
+        window.setTimeout(() => findInputRef.current?.focus(), 20);
+      },
+      copyCleanText() {
+        const { plainText } = extractTextWithPosMap(editor.state.doc);
+        void navigator.clipboard.writeText(plainText).then(() => {
+          setCopiedClean(true);
+          window.setTimeout(() => setCopiedClean(false), 1800);
+        });
+      },
+      adjustZoom(mode) {
+        if (mode === 'reset') setZoomPct(100);
+        else if (mode === 'in') setZoomPct((z) => Math.min(130, z + 15));
+        else setZoomPct((z) => Math.max(85, z - 15));
+      },
+      execFormat(cmd) {
+        const c = editor.chain().focus();
+        switch (cmd) {
+          case 'undo':
+            c.undo().run();
+            break;
+          case 'redo':
+            c.redo().run();
+            break;
+          case 'bold':
+            c.toggleBold().run();
+            break;
+          case 'italic':
+            c.toggleItalic().run();
+            break;
+          case 'underline':
+            c.toggleUnderline().run();
+            break;
+          case 'strike':
+            c.toggleStrike().run();
+            break;
+          case 'highlight':
+            c.toggleTextHighlight().run();
+            break;
+          case 'superscript':
+            c.toggleSuperscript().run();
+            break;
+          case 'subscript':
+            c.toggleSubscript().run();
+            break;
+          case 'clearFormat':
+            c.unsetAllMarks().clearNodes().run();
+            break;
+          case 'alignLeft':
+            c.setTextAlign('left').run();
+            break;
+          case 'alignCenter':
+            c.setTextAlign('center').run();
+            break;
+          case 'alignRight':
+            c.setTextAlign('right').run();
+            break;
+          case 'alignJustify':
+            c.setTextAlign('justify').run();
+            break;
+          case 'blockquote':
+            c.toggleBlockquote().run();
+            break;
+          case 'hr':
+            c.setHorizontalRule().run();
+            break;
+          case 'table':
+            c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+            break;
+        }
       },
     };
   }, [editor, editorHandleRef, onChangeContent]);

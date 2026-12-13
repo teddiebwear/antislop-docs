@@ -1,5 +1,6 @@
 {
   "name": "antislop-docs",
+  "description": "Pemeriksa, perbaikan otomatis, dan editor local-first ala LibreOffice untuk semua jenis dokumen (Skripsi, Laporan, Berita Acara, Surat, Proposal, SOP, Kontrak, CV).",
   "private": true,
   "version": "0.3.0",
   "type": "module",

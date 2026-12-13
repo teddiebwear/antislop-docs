@@ -1,23 +1,41 @@
-# AntiSlop Docs — Editor Skripsi Akademik Local-First
+# AntiSlop Docs — Pemeriksa, Perbaikan Otomatis & Editor Semua Dokumen
 
-Editor skripsi akademik berbahasa Indonesia yang dirancang **local-first** (IndexedDB), membantu mahasiswa menulis naskah yang terstruktur, bebas *AI-Slop*, rapi secara EYD/KBBI, serta siap ekspor ke `.docx` (A4) maupun PDF.
+Aplikasi **local-first** bergaya ringkas ala **LibreOffice Writer** untuk **memeriksa, memperbaiki otomatis, dan menyunting semua jenis dokumen** — mulai dari **Skripsi, Makalah, Laporan, Proposal, Berita Acara, Notulen Rapat, Surat Resmi, Lamaran Kerja, CV, SOP, hingga Kontrak/MoU**.
 
 ## Fitur Utama
-- **Penyimpanan Local-First (IndexedDB) + Multi-Proyek**: Mendukung banyak proyek skripsi, migrasi otomatis dari `localStorage`, gambar base64 tanpa batas 5 MB `localStorage`, serta **Backup & Restore JSON**.
-- **Mesin Audit Real-Time (Web Worker)**:
-  - Deteksi *AI-Slop* (Indonesia & Inggris), pola pembuka berulang, *em-dash* berlebihan, dan *rule-of-three*.
-  - Linter **EYD V / KBBI** (30+ aturan kata tidak baku, imbuhan `di-` pasif, kata ganda).
-  - Radar **Klaim Tanpa Sitasi**, **Word Echo**, **Burstiness**, **Lexical Diversity**, **Ringkasan Seluruh Naskah**, dan tombol **Abaikan (Ignore)** untuk *false positive*.
-- **Editor Akademik (TipTap)**:
-  - Format teks, `Superscript`/`Subscript`, perataan paragraf, **Find & Replace** (`Ctrl+F` / `Ctrl+H`), serta **Autocomplete** otomatis saat mengetik `[@` (sitasi) atau `[[ref:` (gambar/tabel).
-  - Manajemen bab lengkap: tambah, edit judul/subjudul/target kata/jenis bab, urutkan naik-turun, dan hapus dengan konfirmasi.
-- **Sitasi & Anti-Halusinasi**:
-  - Auto-fill & verifikasi DOI via **Crossref**, import **BibTeX** tunggal/batch (`.bib`), edit referensi, peringatan **Sitasi Yatim** & **Referensi Belum Dikutip**.
-  - Format **APA 7th** (urut abjad) dan **IEEE** (urut kemunculan pertama di naskah).
-- **Ekspor `.docx` & Cetak PDF Sinkron**:
-  - Halaman Sampul, Bagian Awal (Romawi), Bab Utama (Arab), Daftar Isi otomatis (Word TOC Field), Daftar Gambar, Daftar Tabel, Daftar Pustaka.
-  - Penempatan gambar/tabel inline via `[[embed:id]]` dengan rasio aspek gambar terjaga.
-  - Cetak PDF otomatis mengikuti pengaturan margin, font, ukuran, dan spasi dari tab **Format**.
+
+### 1. Menu Bar & Editor Ringkas ala Office Word Processor
+- **Menu Bar Lengkap**: `File` (*Dokumen Baru, Baru dari Template, + Add File / Buka File, Impor, Simpan Snapshot, Ekspor, Cetak PDF*), `Edit` (*Undo/Redo, Cari & Ganti, Salin Teks Bersih, Fix All*), `Tampilan` (*Panel Kiri/Kanan, Zen Mode, Zoom*), `Sisipkan` (*Tabel Inline 3×3, Garis Pemisah, Kutipan, Media, Sitasi*), `Format`, dan `Alat & Add-on`.
+- **Editor WYSIWYG (TipTap)**: Gaya paragraf (`H1–H3`), jenis & ukuran font *live* di kertas, `Bold/Italic/Underline/Coret/Stabilo/Superscript/Subscript`, perataan 4 arah, **Tabel Inline** (termasuk tabel dari impor `.docx`), **Drag-and-Drop** file, **Find & Replace** (`Ctrl+F` / `Ctrl+H`), **Salin Teks Bersih**, dan **Status Bar** bawah (*jumlah kata, karakter, estimasi baca, zoom 85%–130%*).
+
+### 2. Sistem Auto-Detect Format Isi Dokumen
+- Mendeteksi otomatis jenis dokumen secara *real-time* (saat mengetik, menempel teks, atau membuka file `.docx`/`.txt`/`.md`) untuk **12 format dokumen**:
+  - *Akademik:* **Skripsi / Tesis**, **Makalah / Artikel Jurnal**
+  - *Administrasi & Hukum:* **Berita Acara**, **Notulen / Risalah Rapat**, **Surat Resmi / Dinas**, **Surat Perjanjian / Kontrak / MoU**
+  - *Bisnis & Kerja:* **Proposal Bisnis/Kegiatan**, **Laporan Kerja/Magang**, **Surat Lamaran Kerja**, **CV / Resume**, **SOP / Panduan Teknis**
+  - *Umum:* **Dokumen Umum / Bebas**
+- Menampilkan persentase keyakinan, sinyal yang cocok, tombol 1-klik **Terapkan Mode**, serta **cek kelengkapan struktur** sesuai jenis dokumen.
+
+### 3. Pemeriksa Universal & Perbaikan Otomatis (1-Klik Fix All)
+- **Tombol Perbaiki Semua Otomatis (Fix All)**: Memperbaiki massal kesalahan dalam satu transaksi (bisa di-`Ctrl+Z` sekali klik).
+- **Aturan Pemeriksaan**:
+  - **Anti AI-Slop (ID & EN)**, *burstiness*, *word echo*, dan *lexical diversity*.
+  - **EYD V / KBBI** (30+ kata tidak baku, imbuhan `di-` pasif, kata ganda).
+  - **Pleonasme / Bertele-tele** (`agar supaya`, `demi untuk`, `adalah merupakan`, `sejak dari`).
+  - **Spasi & Tanda Baca** (spasi ganda, spasi sebelum koma/titik/titik dua).
+  - **Nada Formal** (kata santai seperti `gak/nggak`, `banget`, `bikin`, `kayak`, `udah`, `gimana`) khusus dokumen resmi.
+  - **Radar Klaim Tanpa Sitasi** (aktif otomatis pada Skripsi/Makalah) + tombol **Abaikan (Ignore)** per temuan.
+
+### 4. Pusat Add-on Modular & Galeri 12 Template
+- **Galeri Template Semua Dokumen**: 12 template siap pakai (buat sebagai dokumen baru atau terapkan ke dokumen aktif).
+- **8 Add-on yang Bisa Diaktifkan/Dinonaktifkan**: *Galeri Template*, *Auto-Detect Format*, *Perbaikan Otomatis (Fix All)*, *Manajer Sitasi & Verifikasi DOI Crossref (APA/IEEE + Batch BibTeX)*, *Gambar/Tabel & Rujukan Silang*, *Matriks Konsistensi Bab I ↔ V*, *Snapshot Versi & Diff*, dan *Pomodoro*.
+
+### 5. Penyimpanan Local-First & Impor/Ekspor Multi-Format
+- **IndexedDB + Multi-Proyek** + **Backup & Restore JSON**.
+- **Impor**: `.docx`, `.txt`, `.md`, `.json`.
+- **Ekspor**: `.docx` (A4, sampul/daftar isi/daftar pustaka opsional, tabel inline & rasio gambar terjaga), **Cetak PDF** (sinkron dengan pengaturan Format), **Markdown (`.md`)**, dan **Teks Polos (`.txt`)**.
+
+---
 
 ## Perintah Pengembangan
 
@@ -31,11 +49,9 @@ npm run build
 # Jalankan unit test (Node.js native test runner)
 npm test
 
-# Build desktop via Tauri v2
-npm run build:tauri
-
-# Build desktop via Neutralino.js
+# Build desktop Windows .exe (Neutralino.js)
 npm run build:exe
-```
 
-> **Catatan Desktop Wrapper:** Project ini menyediakan konfigurasi untuk **Tauri v2** (`src-tauri/`) dan **Neutralino.js** (`neutralino.config.json`). Untuk rilis produksi jangka panjang, disarankan memilih salah satu wrapper saja agar ukuran repo dan proses build lebih ringkas.
+# Build desktop installer (Tauri v2)
+npm run build:tauri
+```
