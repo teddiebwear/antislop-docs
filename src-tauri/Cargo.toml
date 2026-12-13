@@ -1,6 +1,6 @@
 [package]
 name = "antislop-docs"
-version = "0.1.0"
+version = "0.2.0"
 description = "AntiSlop Docs — Editor Skripsi Akademik Local-First"
 authors = ["AntiSlop Docs"]
 edition = "2021"
