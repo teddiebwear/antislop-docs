@@ -6,13 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "test": "node --import ./tests/ts-resolve.mjs --test tests/*.test.ts",
     "preview": "vite preview",
     "tauri": "tauri",
     "build:exe": "npm run build && neu build",
     "build:tauri": "tauri build"
   },
   "dependencies": {
-    "@tiptap/extension-character-count": "^2.11.5",
     "@tiptap/extension-placeholder": "^2.11.5",
     "@tiptap/extension-text-align": "^2.11.5",
     "@tiptap/extension-underline": "^2.11.5",

@@ -1,4 +1,4 @@
-import {
+import type {
   AnalysisMetrics,
   AnalysisResult,
   DiagnosticItem,
@@ -19,6 +19,11 @@ export interface AnalyzePayload {
   references: ReferenceItem[];
   figures?: FigureItem[];
   allCitedKeysAcrossDoc?: string[];
+  ignoredDiagnostics?: string[];
+}
+
+export function getDiagnosticSignature(ruleId: string, matchedText: string): string {
+  return `${ruleId}::${matchedText.trim().toLowerCase()}`;
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -198,8 +203,8 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
     }
   }
 
-  // Cross-reference check [[ref:fig-id]]
-  const figRefRegex = /\[\[ref:([A-Za-z0-9_-]+)\]\]/g;
+  // Cross-reference check [[ref:fig-id]] and [[embed:fig-id]]
+  const figRefRegex = /\[\[(?:ref|embed):([A-Za-z0-9_-]+)\]\]/g;
   let figMatch: RegExpExecArray | null;
   while ((figMatch = figRefRegex.exec(plainText)) !== null) {
     const targetId = figMatch[1];
@@ -336,10 +341,18 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
   const burstinessScore =
     sentenceCount < 3 ? 75 : Math.round(clamp((cv / 0.55) * 100, 15, 100));
 
-  const slopCount = diagnostics.filter((d) => d.category === 'slop').length;
-  const linterCount = diagnostics.filter((d) => d.category === 'linter').length;
-  const citationErrorCount = diagnostics.filter((d) => d.category === 'citation').length;
-  const claimWarningCount = diagnostics.filter((d) => d.category === 'claim').length;
+  const ignoredSet = new Set(payload.ignoredDiagnostics ?? []);
+  const activeDiagnostics =
+    ignoredSet.size > 0
+      ? diagnostics.filter(
+          (d) => !ignoredSet.has(getDiagnosticSignature(d.ruleId, d.matchedText))
+        )
+      : diagnostics;
+
+  const slopCount = activeDiagnostics.filter((d) => d.category === 'slop').length;
+  const linterCount = activeDiagnostics.filter((d) => d.category === 'linter').length;
+  const citationErrorCount = activeDiagnostics.filter((d) => d.category === 'citation').length;
+  const claimWarningCount = activeDiagnostics.filter((d) => d.category === 'claim').length;
 
   const slopPenalty = slopCount * 11;
   const lowBurstinessPenalty =
@@ -359,7 +372,7 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
     .map((r) => r.key)
     .filter((key) => !citedAll.has(key));
 
-  diagnostics.sort((a, b) => a.start - b.start);
+  activeDiagnostics.sort((a, b) => a.start - b.start);
 
   const metrics: AnalysisMetrics = {
     wordCount,
@@ -382,7 +395,7 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
 
   return {
     chapterId,
-    diagnostics,
+    diagnostics: activeDiagnostics,
     metrics,
     durationMs: Number((performance.now() - t0).toFixed(2)),
   };

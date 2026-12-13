@@ -8,7 +8,8 @@ export function useThesisAnalyzer(
   plainText: string,
   references: ReferenceItem[],
   figures: FigureItem[],
-  allCitedKeysAcrossDoc: string[]
+  allCitedKeysAcrossDoc: string[],
+  ignoredDiagnostics: string[] = []
 ) {
   const workerRef = useRef<Worker | null>(null);
   const [result, setResult] = useState<AnalysisResult | null>(null);
@@ -43,12 +44,21 @@ export function useThesisAnalyzer(
         references,
         figures,
         allCitedKeysAcrossDoc,
+        ignoredDiagnostics,
       };
       workerRef.current?.postMessage(payload);
     }, 150);
 
     return () => window.clearTimeout(timer);
-  }, [chapterId, chapterTitle, plainText, references, figures, allCitedKeysAcrossDoc]);
+  }, [
+    chapterId,
+    chapterTitle,
+    plainText,
+    references,
+    figures,
+    allCitedKeysAcrossDoc,
+    ignoredDiagnostics,
+  ]);
 
   return { result, isAnalyzing };
 }

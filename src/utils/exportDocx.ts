@@ -12,6 +12,7 @@ import {
   Paragraph,
   Table,
   TableCell,
+  TableOfContents,
   TableRow,
   TextRun,
   WidthType,
@@ -19,7 +20,12 @@ import {
 } from 'docx';
 import { saveAs } from 'file-saver';
 import { Chapter, ThesisDocument } from '../types/thesis';
-import { formatReferenceEntry, resolveCitationsInText } from './citations';
+import {
+  buildCitationOrder,
+  formatReferenceEntry,
+  orderReferencesForStyle,
+  resolveCitationsInText,
+} from './citations';
 import {
   computeNumberedFigures,
   NumberedFigure,
@@ -45,20 +51,175 @@ function base64ToUint8Array(dataUrl: string): Uint8Array | null {
   }
 }
 
-function extractSubheadings(html: string): string[] {
-  const parser = new DOMParser();
-  const parsed = parser.parseFromString(html, 'text/html');
-  return Array.from(parsed.querySelectorAll('h2')).map((h) => (h.textContent ?? '').trim()).filter(Boolean);
+/**
+ * Reads natural pixel dimensions of a data URL image so DOCX export preserves aspect ratio.
+ */
+async function getFittedImageDimensions(
+  dataUrl: string,
+  maxWidth = 440,
+  maxHeight = 300
+): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const natW = img.naturalWidth || maxWidth;
+      const natH = img.naturalHeight || maxHeight;
+      const ratio = Math.min(maxWidth / natW, maxHeight / natH, 1);
+      resolve({
+        width: Math.max(80, Math.round(natW * ratio)),
+        height: Math.max(60, Math.round(natH * ratio)),
+      });
+    };
+    img.onerror = () => resolve({ width: 420, height: 260 });
+    img.src = dataUrl;
+  });
 }
 
-function htmlToDocxParagraphs(
+function resolveAlignmentFromElement(
+  node: Element,
+  fallback: (typeof AlignmentType)[keyof typeof AlignmentType]
+): (typeof AlignmentType)[keyof typeof AlignmentType] {
+  const style = (node as HTMLElement).style?.textAlign?.toLowerCase();
+  if (style === 'left') return AlignmentType.LEFT;
+  if (style === 'center') return AlignmentType.CENTER;
+  if (style === 'right') return AlignmentType.RIGHT;
+  if (style === 'justify') return AlignmentType.JUSTIFIED;
+  return fallback;
+}
+
+async function buildSingleFigureBlocks(
+  fig: NumberedFigure,
+  font: string,
+  sizeHalfPt: number
+): Promise<Array<Paragraph | Table>> {
+  const blocks: Array<Paragraph | Table> = [];
+
+  if (fig.kind === 'table') {
+    blocks.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 240, after: 100 },
+        children: [
+          new TextRun({ text: `${fig.numberLabel}. `, font, size: 22, bold: true }),
+          new TextRun({ text: fig.caption, font, size: 22 }),
+        ],
+      })
+    );
+
+    const headers = fig.tableHeaders ?? ['Kolom 1', 'Kolom 2'];
+    const rows = fig.tableRows ?? [['Data 1', 'Data 2']];
+
+    const tableRows: TableRow[] = [
+      new TableRow({
+        tableHeader: true,
+        children: headers.map(
+          (h) =>
+            new TableCell({
+              shading: { fill: 'F3F4F6' },
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [new TextRun({ text: h, font, size: 20, bold: true })],
+                }),
+              ],
+            })
+        ),
+      }),
+      ...rows.map(
+        (r) =>
+          new TableRow({
+            children: r.map(
+              (cell) =>
+                new TableCell({
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      children: [new TextRun({ text: cell, font, size: 20 })],
+                    }),
+                  ],
+                })
+            ),
+          })
+      ),
+    ];
+
+    blocks.push(
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: tableRows,
+        borders: {
+          top: { style: BorderStyle.SINGLE, size: 4, color: '333333' },
+          bottom: { style: BorderStyle.SINGLE, size: 4, color: '333333' },
+          left: { style: BorderStyle.SINGLE, size: 2, color: 'CCCCCC' },
+          right: { style: BorderStyle.SINGLE, size: 2, color: 'CCCCCC' },
+          insideHorizontal: { style: BorderStyle.SINGLE, size: 2, color: 'DDDDDD' },
+          insideVertical: { style: BorderStyle.SINGLE, size: 2, color: 'DDDDDD' },
+        },
+      }),
+      new Paragraph({ spacing: { after: 160 } })
+    );
+  } else {
+    const imgBytes = fig.imageDataUrl ? base64ToUint8Array(fig.imageDataUrl) : null;
+    if (imgBytes && fig.imageDataUrl) {
+      const isPng = fig.imageDataUrl.startsWith('data:image/png');
+      const dims = await getFittedImageDimensions(fig.imageDataUrl);
+      blocks.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { before: 200, after: 80 },
+          children: [
+            new ImageRun({
+              data: imgBytes,
+              transformation: dims,
+              type: isPng ? 'png' : 'jpg',
+            }),
+          ],
+        })
+      );
+    } else {
+      blocks.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { before: 200, after: 80 },
+          children: [
+            new TextRun({
+              text: `[ Tempat Gambar: ${fig.numberLabel} ]`,
+              font,
+              size: sizeHalfPt,
+              italics: true,
+              color: '666666',
+            }),
+          ],
+        })
+      );
+    }
+
+    blocks.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 200 },
+        children: [
+          new TextRun({ text: `${fig.numberLabel}. `, font, size: 22, bold: true }),
+          new TextRun({ text: fig.caption, font, size: 22 }),
+        ],
+      })
+    );
+  }
+
+  return blocks;
+}
+
+async function htmlToDocxBlocks(
   html: string,
   doc: ThesisDocument,
-  numberedFigures: NumberedFigure[]
-): Paragraph[] {
+  numberedFigures: NumberedFigure[],
+  citedOrder: string[],
+  embeddedFigureIds: Set<string>
+): Promise<Array<Paragraph | Table>> {
   const parser = new DOMParser();
   const parsed = parser.parseFromString(html, 'text/html');
-  const paragraphs: Paragraph[] = [];
+  const blocks: Array<Paragraph | Table> = [];
+  const figMap = new Map(numberedFigures.map((f) => [f.id, f]));
 
   const font = doc.metadata.fontFamily;
   const sizeHalfPt = doc.metadata.fontSizePt * 2;
@@ -68,7 +229,9 @@ function htmlToDocxParagraphs(
     el: Node,
     bold = false,
     italics = false,
-    underline = false
+    underline = false,
+    superScript = false,
+    subScript = false
   ): TextRun[] => {
     const runs: TextRun[] = [];
     el.childNodes.forEach((child) => {
@@ -77,7 +240,8 @@ function htmlToDocxParagraphs(
         const withCitations = resolveCitationsInText(
           rawText,
           doc.references,
-          doc.metadata.citationStyle
+          doc.metadata.citationStyle,
+          citedOrder
         );
         const resolved = resolveFigureRefsInText(withCitations, numberedFigures);
         if (resolved) {
@@ -89,6 +253,8 @@ function htmlToDocxParagraphs(
               bold,
               italics,
               underline: underline ? {} : undefined,
+              superScript: superScript || undefined,
+              subScript: subScript || undefined,
             })
           );
         }
@@ -99,7 +265,9 @@ function htmlToDocxParagraphs(
             child,
             bold || tag === 'strong' || tag === 'b',
             italics || tag === 'em' || tag === 'i',
-            underline || tag === 'u'
+            underline || tag === 'u',
+            superScript || tag === 'sup',
+            subScript || tag === 'sub'
           )
         );
       }
@@ -107,8 +275,19 @@ function htmlToDocxParagraphs(
     return runs;
   };
 
-  const walkBlock = (node: Element) => {
+  for (const node of Array.from(parsed.body.children)) {
     const tag = node.tagName.toLowerCase();
+    const rawText = (node.textContent ?? '').trim();
+
+    // Support inline [[embed:fig-id]] block placement!
+    const embedMatch = rawText.match(/^\[\[embed:([A-Za-z0-9_-]+)\]\]$/);
+    if (embedMatch && figMap.has(embedMatch[1])) {
+      const fig = figMap.get(embedMatch[1])!;
+      embeddedFigureIds.add(fig.id);
+      blocks.push(...(await buildSingleFigureBlocks(fig, font, sizeHalfPt)));
+      continue;
+    }
+
     if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
       const level =
         tag === 'h1'
@@ -116,9 +295,10 @@ function htmlToDocxParagraphs(
           : tag === 'h2'
             ? HeadingLevel.HEADING_2
             : HeadingLevel.HEADING_3;
-      paragraphs.push(
+      blocks.push(
         new Paragraph({
           heading: level,
+          alignment: resolveAlignmentFromElement(node, AlignmentType.LEFT),
           spacing: { before: 240, after: 120, line: lineTwip },
           children: extractRuns(node, true, false, false),
         })
@@ -126,17 +306,19 @@ function htmlToDocxParagraphs(
     } else if (tag === 'p') {
       const runs = extractRuns(node);
       if (runs.length > 0) {
-        paragraphs.push(
+        const align = resolveAlignmentFromElement(node, AlignmentType.JUSTIFIED);
+        blocks.push(
           new Paragraph({
-            alignment: AlignmentType.JUSTIFIED,
-            indent: { firstLine: cmToTwip(1.25) },
+            alignment: align,
+            indent:
+              align === AlignmentType.CENTER ? undefined : { firstLine: cmToTwip(1.25) },
             spacing: { after: 120, line: lineTwip },
             children: runs,
           })
         );
       }
     } else if (tag === 'blockquote') {
-      paragraphs.push(
+      blocks.push(
         new Paragraph({
           alignment: AlignmentType.JUSTIFIED,
           indent: { left: cmToTwip(1.25), right: cmToTwip(1.0) },
@@ -149,7 +331,7 @@ function htmlToDocxParagraphs(
       Array.from(node.children).forEach((li) => {
         itemIdx++;
         const prefix = tag === 'ol' ? `${itemIdx}. ` : '• ';
-        paragraphs.push(
+        blocks.push(
           new Paragraph({
             alignment: AlignmentType.JUSTIFIED,
             indent: { left: cmToTwip(1.0), hanging: cmToTwip(0.5) },
@@ -162,132 +344,6 @@ function htmlToDocxParagraphs(
         );
       });
     }
-  };
-
-  Array.from(parsed.body.children).forEach(walkBlock);
-  return paragraphs;
-}
-
-function buildFigureBlocks(
-  chapterFigures: NumberedFigure[],
-  font: string,
-  sizeHalfPt: number
-): Array<Paragraph | Table> {
-  const blocks: Array<Paragraph | Table> = [];
-
-  for (const fig of chapterFigures) {
-    if (fig.kind === 'table') {
-      // Caption above table (Indonesian thesis convention)
-      blocks.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { before: 240, after: 100 },
-          children: [
-            new TextRun({ text: `${fig.numberLabel}. `, font, size: 22, bold: true }),
-            new TextRun({ text: fig.caption, font, size: 22 }),
-          ],
-        })
-      );
-
-      const headers = fig.tableHeaders ?? ['Kolom 1', 'Kolom 2'];
-      const rows = fig.tableRows ?? [['Data 1', 'Data 2']];
-
-      const tableRows: TableRow[] = [
-        new TableRow({
-          tableHeader: true,
-          children: headers.map(
-            (h) =>
-              new TableCell({
-                shading: { fill: 'F3F4F6' },
-                children: [
-                  new Paragraph({
-                    alignment: AlignmentType.CENTER,
-                    children: [new TextRun({ text: h, font, size: 20, bold: true })],
-                  }),
-                ],
-              })
-          ),
-        }),
-        ...rows.map(
-          (r) =>
-            new TableRow({
-              children: r.map(
-                (cell) =>
-                  new TableCell({
-                    children: [
-                      new Paragraph({
-                        alignment: AlignmentType.CENTER,
-                        children: [new TextRun({ text: cell, font, size: 20 })],
-                      }),
-                    ],
-                  })
-              ),
-            })
-        ),
-      ];
-
-      blocks.push(
-        new Table({
-          width: { size: 100, type: WidthType.PERCENTAGE },
-          rows: tableRows,
-          borders: {
-            top: { style: BorderStyle.SINGLE, size: 4, color: '333333' },
-            bottom: { style: BorderStyle.SINGLE, size: 4, color: '333333' },
-            left: { style: BorderStyle.SINGLE, size: 2, color: 'CCCCCC' },
-            right: { style: BorderStyle.SINGLE, size: 2, color: 'CCCCCC' },
-            insideHorizontal: { style: BorderStyle.SINGLE, size: 2, color: 'DDDDDD' },
-            insideVertical: { style: BorderStyle.SINGLE, size: 2, color: 'DDDDDD' },
-          },
-        }),
-        new Paragraph({ spacing: { after: 160 } })
-      );
-    } else {
-      // Figure: image (if uploaded) + caption below
-      const imgBytes = fig.imageDataUrl ? base64ToUint8Array(fig.imageDataUrl) : null;
-      if (imgBytes) {
-        const isPng = fig.imageDataUrl?.startsWith('data:image/png');
-        blocks.push(
-          new Paragraph({
-            alignment: AlignmentType.CENTER,
-            spacing: { before: 200, after: 80 },
-            children: [
-              new ImageRun({
-                data: imgBytes,
-                transformation: { width: 420, height: 260 },
-                type: isPng ? 'png' : 'jpg',
-              }),
-            ],
-          })
-        );
-      } else {
-        blocks.push(
-          new Paragraph({
-            alignment: AlignmentType.CENTER,
-            spacing: { before: 200, after: 80 },
-            children: [
-              new TextRun({
-                text: `[ Tempat Gambar: ${fig.numberLabel} ]`,
-                font,
-                size: sizeHalfPt,
-                italics: true,
-                color: '666666',
-              }),
-            ],
-          })
-        );
-      }
-
-      blocks.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { after: 200 },
-          children: [
-            new TextRun({ text: `${fig.numberLabel}. `, font, size: 22, bold: true }),
-            new TextRun({ text: fig.caption, font, size: 22 }),
-          ],
-        })
-      );
-    }
   }
 
   return blocks;
@@ -299,9 +355,11 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
   const sizeHalfPt = metadata.fontSizePt * 2;
   const lineTwip = Math.round(metadata.lineSpacing * 240);
 
+  const citedOrder = buildCitationOrder(chapters);
   const numberedFigures = computeNumberedFigures(figures, chapters);
   const onlyFigures = numberedFigures.filter((f) => f.kind === 'figure');
   const onlyTables = numberedFigures.filter((f) => f.kind === 'table');
+  const embeddedFigureIds = new Set<string>();
 
   const pageConfig = {
     size: {
@@ -348,12 +406,16 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 200, after: 80 },
-      children: [new TextRun({ text: `Pembimbing I: ${metadata.advisor1}`, font, size: sizeHalfPt })],
+      children: [
+        new TextRun({ text: `Pembimbing I: ${metadata.advisor1}`, font, size: sizeHalfPt }),
+      ],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { after: 900 },
-      children: [new TextRun({ text: `Pembimbing II: ${metadata.advisor2}`, font, size: sizeHalfPt })],
+      children: [
+        new TextRun({ text: `Pembimbing II: ${metadata.advisor2}`, font, size: sizeHalfPt }),
+      ],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -370,12 +432,21 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { after: 60 },
-      children: [new TextRun({ text: metadata.faculty.toUpperCase(), font, size: sizeHalfPt, bold: true })],
+      children: [
+        new TextRun({ text: metadata.faculty.toUpperCase(), font, size: sizeHalfPt, bold: true }),
+      ],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { after: 60 },
-      children: [new TextRun({ text: metadata.university.toUpperCase(), font, size: sizeHalfPt, bold: true })],
+      children: [
+        new TextRun({
+          text: metadata.university.toUpperCase(),
+          font,
+          size: sizeHalfPt,
+          bold: true,
+        }),
+      ],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -386,74 +457,62 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
   // === SECTION 2: FRONTMATTER (Roman Numerals: i, ii, iii) ===
   const frontChapters = chapters.filter((c) => c.kind === 'frontmatter');
   const mainChapters = chapters.filter((c) => c.kind !== 'frontmatter');
-  const frontChildren: Paragraph[] = [];
+  const frontChildren: Array<Paragraph | Table | TableOfContents> = [];
 
   const renderChapterHeader = (ch: Chapter, addBreak: boolean): Paragraph[] => {
     const out: Paragraph[] = [];
     if (addBreak) out.push(new Paragraph({ children: [new PageBreak()] }));
+    const headingText = ch.subtitle
+      ? `${ch.title.toUpperCase()} ${ch.subtitle.toUpperCase()}`
+      : ch.title.toUpperCase();
     out.push(
       new Paragraph({
+        heading: HeadingLevel.HEADING_1,
         alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: ch.subtitle ? 60 : 280 },
-        children: [new TextRun({ text: ch.title.toUpperCase(), font, size: 28, bold: true })],
+        spacing: { before: 0, after: 280 },
+        children: [new TextRun({ text: headingText, font, size: 28, bold: true })],
       })
     );
-    if (ch.subtitle) {
-      out.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { before: 0, after: 280 },
-          children: [new TextRun({ text: ch.subtitle.toUpperCase(), font, size: 28, bold: true })],
-        })
-      );
-    }
     return out;
   };
 
-  frontChapters.forEach((ch, idx) => {
+  for (let idx = 0; idx < frontChapters.length; idx++) {
+    const ch = frontChapters[idx];
     frontChildren.push(...renderChapterHeader(ch, idx > 0));
-    frontChildren.push(...htmlToDocxParagraphs(ch.content, thesis, numberedFigures));
-  });
+    frontChildren.push(
+      ...(await htmlToDocxBlocks(
+        ch.content,
+        thesis,
+        numberedFigures,
+        citedOrder,
+        embeddedFigureIds
+      ))
+    );
+  }
 
-  // Auto-generated DAFTAR ISI
+  // Auto-generated Word TableOfContents (auto-updates page numbers in Microsoft Word / LibreOffice)
   frontChildren.push(
     ...(frontChildren.length > 0 ? [new Paragraph({ children: [new PageBreak()] })] : []),
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { after: 280 },
+      spacing: { after: 200 },
       children: [new TextRun({ text: 'DAFTAR ISI', font, size: 28, bold: true })],
-    })
-  );
-
-  for (const ch of chapters) {
-    frontChildren.push(
-      new Paragraph({
-        spacing: { after: 80, line: lineTwip },
-        children: [
-          new TextRun({
-            text: ch.subtitle ? `${ch.title} — ${ch.subtitle}` : ch.title,
-            font,
-            size: sizeHalfPt,
-            bold: true,
-          }),
-        ],
-      })
-    );
-    const subs = extractSubheadings(ch.content);
-    for (const sub of subs) {
-      frontChildren.push(
-        new Paragraph({
-          indent: { left: cmToTwip(0.8) },
-          spacing: { after: 40, line: lineTwip },
-          children: [new TextRun({ text: sub, font, size: sizeHalfPt })],
-        })
-      );
-    }
-  }
-  frontChildren.push(
+    }),
+    new TableOfContents('Daftar Isi', {
+      hyperlink: true,
+      headingStyleRange: '1-3',
+    }),
     new Paragraph({
-      spacing: { before: 80, after: 80 },
-      children: [new TextRun({ text: 'DAFTAR PUSTAKA', font, size: sizeHalfPt, bold: true })],
+      spacing: { before: 120, after: 120 },
+      children: [
+        new TextRun({
+          text: '(Klik kanan → Update Field di Microsoft Word / LibreOffice untuk memperbarui nomor halaman otomatis)',
+          font,
+          size: 18,
+          italics: true,
+          color: '666666',
+        }),
+      ],
     })
   );
 
@@ -462,6 +521,7 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
     frontChildren.push(
       new Paragraph({ children: [new PageBreak()] }),
       new Paragraph({
+        heading: HeadingLevel.HEADING_1,
         alignment: AlignmentType.CENTER,
         spacing: { after: 240 },
         children: [new TextRun({ text: 'DAFTAR GAMBAR', font, size: 28, bold: true })],
@@ -484,6 +544,7 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
     frontChildren.push(
       new Paragraph({ children: [new PageBreak()] }),
       new Paragraph({
+        heading: HeadingLevel.HEADING_1,
         alignment: AlignmentType.CENTER,
         spacing: { after: 240 },
         children: [new TextRun({ text: 'DAFTAR TABEL', font, size: 28, bold: true })],
@@ -503,29 +564,39 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
 
   // === SECTION 3: MAIN CHAPTERS + BIBLIOGRAPHY (Arabic Numerals: 1, 2, 3) ===
   const bodyChildren: Array<Paragraph | Table> = [];
-  mainChapters.forEach((ch, idx) => {
+  for (let idx = 0; idx < mainChapters.length; idx++) {
+    const ch = mainChapters[idx];
     bodyChildren.push(...renderChapterHeader(ch, idx > 0));
-    bodyChildren.push(...htmlToDocxParagraphs(ch.content, thesis, numberedFigures));
-    const chFigures = numberedFigures.filter((f) => f.chapterId === ch.id);
-    if (chFigures.length > 0) {
-      bodyChildren.push(...buildFigureBlocks(chFigures, font, sizeHalfPt));
+    bodyChildren.push(
+      ...(await htmlToDocxBlocks(
+        ch.content,
+        thesis,
+        numberedFigures,
+        citedOrder,
+        embeddedFigureIds
+      ))
+    );
+    // Append any figures/tables assigned to this chapter that were not inline-embedded via [[embed:id]]
+    const remainingFigures = numberedFigures.filter(
+      (f) => f.chapterId === ch.id && !embeddedFigureIds.has(f.id)
+    );
+    for (const fig of remainingFigures) {
+      bodyChildren.push(...(await buildSingleFigureBlocks(fig, font, sizeHalfPt)));
     }
-  });
+  }
 
   // DAFTAR PUSTAKA
   bodyChildren.push(
     new Paragraph({ children: [new PageBreak()] }),
     new Paragraph({
+      heading: HeadingLevel.HEADING_1,
       alignment: AlignmentType.CENTER,
       spacing: { after: 280 },
       children: [new TextRun({ text: 'DAFTAR PUSTAKA', font, size: 28, bold: true })],
     })
   );
 
-  const sortedRefs =
-    metadata.citationStyle === 'APA'
-      ? [...references].sort((a, b) => a.authors.localeCompare(b.authors))
-      : references;
+  const sortedRefs = orderReferencesForStyle(references, metadata.citationStyle, citedOrder);
 
   sortedRefs.forEach((ref, idx) => {
     const formatted = formatReferenceEntry(ref, metadata.citationStyle, idx);
@@ -556,6 +627,9 @@ export async function exportThesisToDocx(thesis: ThesisDocument): Promise<void> 
     });
 
   const docxDoc = new Document({
+    features: {
+      updateFields: true,
+    },
     sections: [
       {
         properties: { page: pageConfig },

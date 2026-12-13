@@ -114,6 +114,7 @@ export const DiagnosticHighlight = Extension.create<DiagnosticHighlightOptions>(
               activeId: null,
               enabledCategories: {
                 slop: true,
+                claim: true,
                 linter: true,
                 citation: true,
                 style: true,

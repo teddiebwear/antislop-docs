@@ -1,4 +1,4 @@
-import { Chapter, FigureItem } from '../types/thesis';
+import type { Chapter, FigureItem } from '../types/thesis';
 
 export interface NumberedFigure extends FigureItem {
   numberLabel: string; // e.g. "Gambar 3.1" or "Tabel 4.1"

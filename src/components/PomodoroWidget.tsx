@@ -19,18 +19,19 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
   useEffect(() => {
     if (!running) return;
     const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          const nextMode = mode === 'focus' ? 'break' : 'focus';
-          setMode(nextMode);
-          setRunning(false);
-          return nextMode === 'focus' ? 25 * 60 : 5 * 60;
-        }
-        return prev - 1;
-      });
+      setSecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [running, mode]);
+  }, [running]);
+
+  useEffect(() => {
+    if (running && secondsLeft === 0) {
+      const nextMode = mode === 'focus' ? 'break' : 'focus';
+      setMode(nextMode);
+      setRunning(false);
+      setSecondsLeft(nextMode === 'focus' ? 25 * 60 : 5 * 60);
+    }
+  }, [running, secondsLeft, mode]);
 
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const secs = String(secondsLeft % 60).padStart(2, '0');

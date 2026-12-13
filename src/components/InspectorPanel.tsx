@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
   BookOpen,
@@ -15,6 +15,10 @@ import {
   SearchCheck,
   ShieldAlert,
   Loader2,
+  EyeOff,
+  Pencil,
+  Upload,
+  LayoutList,
 } from 'lucide-react';
 import {
   AnalysisResult,
@@ -26,34 +30,55 @@ import {
   ThesisMetadata,
   VerificationStatus,
 } from '../types/thesis';
-import { formatReferenceEntry, parseBibTeX } from '../utils/citations';
+import {
+  formatReferenceEntry,
+  orderReferencesForStyle,
+  parseBibTeXMultiple,
+} from '../utils/citations';
 import { fetchReferenceByDoi, verifyReferenceOnline } from '../utils/crossref';
 import { computeNumberedFigures } from '../utils/figures';
 import { CAMPUS_PRESETS } from '../data/defaultThesis';
 
 export type InspectorTab = 'audit' | 'references' | 'media' | 'format';
 
+export interface ChapterAuditSummary {
+  chapterId: string;
+  title: string;
+  issueCount: number;
+  naturalnessScore: number;
+}
+
 interface InspectorPanelProps {
   activeTab: InspectorTab;
   onChangeTab: (tab: InspectorTab) => void;
   analysis: AnalysisResult | null;
+  docAuditSummary: ChapterAuditSummary[];
   isAnalyzing: boolean;
   activeDiagnosticId: string | null;
   enabledCategories: Record<string, boolean>;
+  ignoredCount: number;
   onToggleCategory: (cat: string) => void;
   onSelectDiagnostic: (diag: DiagnosticItem) => void;
   onApplyFix: (diag: DiagnosticItem) => void;
+  onIgnoreDiagnostic: (diag: DiagnosticItem) => void;
+  onClearIgnored: () => void;
+  onJumpToChapter: (chapterId: string) => void;
   references: ReferenceItem[];
+  citationOrder: string[];
   figures: FigureItem[];
   chapters: Chapter[];
   activeChapterId: string;
   metadata: ThesisMetadata;
   onInsertCitation: (key: string) => void;
   onInsertFigureRef: (figId: string) => void;
+  onInsertFigureEmbed: (figId: string) => void;
   onAddReference: (ref: ReferenceItem) => void;
+  onAddReferencesBatch: (refs: ReferenceItem[]) => void;
+  onUpdateReference: (id: string, patch: Partial<ReferenceItem>) => void;
   onUpdateReferenceStatus: (id: string, status: VerificationStatus) => void;
   onDeleteReference: (id: string) => void;
   onAddFigure: (fig: FigureItem) => void;
+  onUpdateFigure: (id: string, patch: Partial<FigureItem>) => void;
   onDeleteFigure: (id: string) => void;
   onUpdateMetadata: (patch: Partial<ThesisMetadata>) => void;
 }
@@ -62,23 +87,33 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   activeTab,
   onChangeTab,
   analysis,
+  docAuditSummary,
   isAnalyzing,
   activeDiagnosticId,
   enabledCategories,
+  ignoredCount,
   onToggleCategory,
   onSelectDiagnostic,
   onApplyFix,
+  onIgnoreDiagnostic,
+  onClearIgnored,
+  onJumpToChapter,
   references,
+  citationOrder,
   figures,
   chapters,
   activeChapterId,
   metadata,
   onInsertCitation,
   onInsertFigureRef,
+  onInsertFigureEmbed,
   onAddReference,
+  onAddReferencesBatch,
+  onUpdateReference,
   onUpdateReferenceStatus,
   onDeleteReference,
   onAddFigure,
+  onUpdateFigure,
   onDeleteFigure,
   onUpdateMetadata,
 }) => {
@@ -91,6 +126,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   const [bibtexInput, setBibtexInput] = useState('');
   const [bibtexError, setBibtexError] = useState('');
+  const bibFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [newKey, setNewKey] = useState('');
   const [newAuthors, setNewAuthors] = useState('');
@@ -98,18 +134,49 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newSource, setNewSource] = useState('');
 
+  // Edit existing reference state
+  const [editingRefId, setEditingRefId] = useState<string | null>(null);
+  const [editRefDraft, setEditRefDraft] = useState<Partial<ReferenceItem>>({});
+
   // Media (Figure/Table) form states
   const [mediaKind, setMediaKind] = useState<'figure' | 'table'>('figure');
   const [mediaCaption, setMediaCaption] = useState('');
   const [mediaImageData, setMediaImageData] = useState<string | undefined>(undefined);
-  const [tableCsv, setTableCsv] = useState('Metrik, Baseline, Usulan\nF1-Score, 95.1%, 94.2%\nRAM, 512 MB, 302 MB');
+  const [tableCsv, setTableCsv] = useState(
+    'Metrik, Baseline, Usulan\nF1-Score, 95.1%, 94.2%\nRAM, 512 MB, 302 MB'
+  );
+
+  // Edit existing figure/table state
+  const [editingFigId, setEditingFigId] = useState<string | null>(null);
+  const [editFigCaption, setEditFigCaption] = useState('');
+  const [editFigChapterId, setEditFigChapterId] = useState('');
+  const [editFigCsv, setEditFigCsv] = useState('');
+
+  const [showDocOverview, setShowDocOverview] = useState(false);
 
   const metrics = analysis?.metrics;
-  const numberedFigures = computeNumberedFigures(figures, chapters);
+  const numberedFigures = useMemo(
+    () => computeNumberedFigures(figures, chapters),
+    [figures, chapters]
+  );
+
+  const displayReferences = useMemo(
+    () => orderReferencesForStyle(references, metadata.citationStyle, citationOrder),
+    [references, metadata.citationStyle, citationOrder]
+  );
 
   const visibleDiagnostics = (analysis?.diagnostics ?? []).filter(
     (d) => enabledCategories[d.category] !== false
   );
+
+  const totalDocIssues = docAuditSummary.reduce((acc, s) => acc + s.issueCount, 0);
+  const avgDocNaturalness =
+    docAuditSummary.length > 0
+      ? Math.round(
+          docAuditSummary.reduce((acc, s) => acc + s.naturalnessScore, 0) /
+            docAuditSummary.length
+        )
+      : 100;
 
   const handleDoiFetch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,7 +186,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     try {
       const item = await fetchReferenceByDoi(doiInput);
       if (!item) {
-        setDoiMessage('DOI tidak ditemukan di Crossref. Periksa kembali atau waspadai sitasi fiktif.');
+        setDoiMessage(
+          'DOI tidak ditemukan di Crossref. Periksa kembali atau waspadai sitasi fiktif.'
+        );
       } else {
         onAddReference(item);
         setDoiInput('');
@@ -158,15 +227,50 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     setNewSource('');
   };
 
-  const handleImportBibtex = () => {
-    const parsed = parseBibTeX(bibtexInput);
-    if (!parsed) {
+  const handleImportBibtexText = (raw: string) => {
+    const parsedList = parseBibTeXMultiple(raw);
+    if (parsedList.length === 0) {
       setBibtexError('Format BibTeX tidak valid. Pastikan ada @article{Key, title={...}}.');
       return;
     }
-    onAddReference({ ...parsed, verificationStatus: 'unverified' });
+    onAddReferencesBatch(
+      parsedList.map((r) => ({ ...r, verificationStatus: 'unverified' as const }))
+    );
     setBibtexInput('');
     setBibtexError('');
+  };
+
+  const handleBibFileUpload = async (file: File) => {
+    const text = await file.text();
+    handleImportBibtexText(text);
+  };
+
+  const startEditRef = (ref: ReferenceItem) => {
+    setEditingRefId(ref.id);
+    setEditRefDraft({
+      key: ref.key,
+      authors: ref.authors,
+      year: ref.year,
+      title: ref.title,
+      source: ref.source,
+      volume: ref.volume ?? '',
+      pages: ref.pages ?? '',
+      doi: ref.doi ?? '',
+    });
+  };
+
+  const saveEditRef = (id: string) => {
+    onUpdateReference(id, {
+      key: (editRefDraft.key ?? '').trim().replace(/\s+/g, '') || 'Ref',
+      authors: (editRefDraft.authors ?? '').trim() || 'Anonim',
+      year: (editRefDraft.year ?? '').trim() || '2025',
+      title: (editRefDraft.title ?? '').trim() || 'Tanpa Judul',
+      source: (editRefDraft.source ?? '').trim() || 'Sumber Akademik',
+      volume: (editRefDraft.volume ?? '').trim() || undefined,
+      pages: (editRefDraft.pages ?? '').trim() || undefined,
+      doi: (editRefDraft.doi ?? '').trim() || undefined,
+    });
+    setEditingRefId(null);
   };
 
   const handleImageUpload = (file: File) => {
@@ -210,6 +314,41 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     }
     setMediaCaption('');
     setMediaImageData(undefined);
+  };
+
+  const startEditFigure = (fig: FigureItem) => {
+    setEditingFigId(fig.id);
+    setEditFigCaption(fig.caption);
+    setEditFigChapterId(fig.chapterId);
+    if (fig.kind === 'table') {
+      const allRows = [fig.tableHeaders ?? [], ...(fig.tableRows ?? [])];
+      setEditFigCsv(allRows.map((r) => r.join(', ')).join('\n'));
+    } else {
+      setEditFigCsv('');
+    }
+  };
+
+  const saveEditFigure = (fig: FigureItem) => {
+    if (fig.kind === 'table') {
+      const lines = editFigCsv
+        .split('\n')
+        .map((l) => l.split(',').map((c) => c.trim()))
+        .filter((r) => r.some(Boolean));
+      const headers = lines[0] ?? ['Kolom 1', 'Kolom 2'];
+      const rows = lines.slice(1);
+      onUpdateFigure(fig.id, {
+        caption: editFigCaption.trim() || fig.caption,
+        chapterId: editFigChapterId || fig.chapterId,
+        tableHeaders: headers,
+        tableRows: rows.length > 0 ? rows : [['-', '-']],
+      });
+    } else {
+      onUpdateFigure(fig.id, {
+        caption: editFigCaption.trim() || fig.caption,
+        chapterId: editFigChapterId || fig.chapterId,
+      });
+    }
+    setEditingFigId(null);
   };
 
   const scoreColor = (score: number) => {
@@ -281,6 +420,49 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       {/* TAB 1: ANTI-SLOP, CLAIMS & ACADEMIC LINTER */}
       {activeTab === 'audit' && (
         <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+          {/* Whole-Document Audit Summary */}
+          <div className="bg-white rounded-xl border border-stone-200/90 p-2.5">
+            <button
+              type="button"
+              onClick={() => setShowDocOverview((v) => !v)}
+              className="w-full flex items-center justify-between text-left cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-stone-700">
+                <LayoutList className="w-3.5 h-3.5 text-stone-500" />
+                Ringkasan Seluruh Naskah
+              </span>
+              <span className="text-[10px] font-mono text-stone-500">
+                Skor {avgDocNaturalness} · {totalDocIssues} temuan
+              </span>
+            </button>
+
+            {showDocOverview && (
+              <div className="mt-2 pt-2 border-t border-stone-100 space-y-1">
+                {docAuditSummary.map((s) => (
+                  <button
+                    key={s.chapterId}
+                    type="button"
+                    onClick={() => onJumpToChapter(s.chapterId)}
+                    className={`w-full flex items-center justify-between px-2 py-1 rounded text-[11px] hover:bg-stone-100 cursor-pointer ${
+                      s.chapterId === activeChapterId
+                        ? 'bg-stone-100 font-semibold text-stone-900'
+                        : 'text-stone-600'
+                    }`}
+                  >
+                    <span className="truncate">{s.title}</span>
+                    <span className="font-mono text-[10px] shrink-0">
+                      {s.issueCount === 0 ? (
+                        <span className="text-emerald-600">Bersih</span>
+                      ) : (
+                        <span className="text-amber-700">{s.issueCount} isu</span>
+                      )}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Score Cards */}
           <div className="grid grid-cols-3 gap-1.5">
             <div
@@ -362,6 +544,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 );
               })}
             </div>
+            {ignoredCount > 0 && (
+              <div className="mt-2 pt-2 border-t border-stone-100 flex items-center justify-between text-[10px] text-stone-500">
+                <span>{ignoredCount} temuan diabaikan</span>
+                <button
+                  type="button"
+                  onClick={onClearIgnored}
+                  className="text-amber-700 hover:underline font-medium cursor-pointer"
+                >
+                  Tampilkan lagi
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Diagnostics List */}
@@ -401,7 +595,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       >
                         {categoryLabel(diag.category)}
                       </span>
-                      <AlertTriangle className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onIgnoreDiagnostic(diag);
+                          }}
+                          title="Abaikan temuan ini di seluruh naskah"
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] text-stone-400 hover:text-stone-700 hover:bg-stone-100 cursor-pointer"
+                        >
+                          <EyeOff className="w-3 h-3" />
+                          Abaikan
+                        </button>
+                        <AlertTriangle className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                      </div>
                     </div>
                     <div className="text-xs font-semibold text-stone-900">
                       {diag.title}
@@ -471,6 +679,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           )}
 
+          {/* Uncited References Alert */}
+          {(metrics?.uncitedReferences.length ?? 0) > 0 && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900">
+              <div className="font-semibold mb-0.5">
+                Referensi Belum Dikutip ({metrics?.uncitedReferences.length}):
+              </div>
+              <p>
+                <span className="font-mono font-semibold">
+                  {metrics?.uncitedReferences.map((k) => `@${k}`).join(', ')}
+                </span>{' '}
+                terdaftar di Daftar Pustaka tetapi belum dikutip di bab mana pun.
+              </p>
+            </div>
+          )}
+
           {/* Mode Selector: DOI / Manual / BibTeX */}
           <div className="grid grid-cols-3 gap-1 bg-stone-200/70 p-1 rounded-lg">
             {[
@@ -526,17 +749,43 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
           {refMode === 'bibtex' && (
             <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-stone-700">
+                  Tempel 1 atau Banyak Entri BibTeX
+                </span>
+                <input
+                  ref={bibFileInputRef}
+                  type="file"
+                  accept=".bib,.txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleBibFileUpload(f);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => bibFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  Impor .bib
+                </button>
+              </div>
               <textarea
                 rows={4}
                 value={bibtexInput}
                 onChange={(e) => setBibtexInput(e.target.value)}
-                placeholder={'@article{Wibowo2025,\n  author={Wibowo, A.},\n  title={Standarisasi Log},\n  journal={Jurnal TI},\n  year={2025}\n}'}
+                placeholder={
+                  '@article{Wibowo2025,\n  author={Wibowo, A.},\n  title={{IoT} Standardisasi Log},\n  journal={Jurnal TI},\n  year={2025}\n}'
+                }
                 className="w-full text-[11px] font-mono p-2 rounded-lg border border-stone-200 focus:outline-none focus:ring-1 focus:ring-stone-400"
               />
               {bibtexError && <div className="text-[11px] text-red-600">{bibtexError}</div>}
               <button
                 type="button"
-                onClick={handleImportBibtex}
+                onClick={() => handleImportBibtexText(bibtexInput)}
                 className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-stone-900 text-white text-xs font-medium hover:bg-stone-800 cursor-pointer"
               >
                 <FileCode2 className="w-3.5 h-3.5" />
@@ -600,71 +849,183 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           {/* Reference List */}
           <div className="space-y-2">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-              Daftar Pustaka ({references.length})
+              Daftar Pustaka ({displayReferences.length})
             </div>
-            {references.map((ref, idx) => (
-              <div
-                key={ref.id}
-                className="bg-white rounded-xl border border-stone-200/90 p-2.5 space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-mono text-[11px] font-semibold text-violet-700 bg-violet-50 px-1.5 py-0.5 rounded truncate">
-                      @{ref.key}
-                    </span>
-                    {ref.verificationStatus === 'verified' && (
-                      <span
-                        title="Terverifikasi di Crossref"
-                        className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"
+            {displayReferences.map((ref, idx) => {
+              if (editingRefId === ref.id) {
+                return (
+                  <div
+                    key={ref.id}
+                    className="bg-white rounded-xl border border-stone-300 p-2.5 space-y-1.5"
+                  >
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={editRefDraft.key ?? ''}
+                        onChange={(e) =>
+                          setEditRefDraft((p) => ({ ...p, key: e.target.value }))
+                        }
+                        placeholder="Kunci"
+                        className="text-xs font-mono px-2 py-1 rounded border border-stone-200"
+                      />
+                      <input
+                        type="text"
+                        value={editRefDraft.year ?? ''}
+                        onChange={(e) =>
+                          setEditRefDraft((p) => ({ ...p, year: e.target.value }))
+                        }
+                        placeholder="Tahun"
+                        className="text-xs px-2 py-1 rounded border border-stone-200"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={editRefDraft.authors ?? ''}
+                      onChange={(e) =>
+                        setEditRefDraft((p) => ({ ...p, authors: e.target.value }))
+                      }
+                      placeholder="Penulis"
+                      className="w-full text-xs px-2 py-1 rounded border border-stone-200"
+                    />
+                    <input
+                      type="text"
+                      value={editRefDraft.title ?? ''}
+                      onChange={(e) =>
+                        setEditRefDraft((p) => ({ ...p, title: e.target.value }))
+                      }
+                      placeholder="Judul"
+                      className="w-full text-xs px-2 py-1 rounded border border-stone-200"
+                    />
+                    <input
+                      type="text"
+                      value={editRefDraft.source ?? ''}
+                      onChange={(e) =>
+                        setEditRefDraft((p) => ({ ...p, source: e.target.value }))
+                      }
+                      placeholder="Jurnal / Penerbit"
+                      className="w-full text-xs px-2 py-1 rounded border border-stone-200"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={editRefDraft.volume ?? ''}
+                        onChange={(e) =>
+                          setEditRefDraft((p) => ({ ...p, volume: e.target.value }))
+                        }
+                        placeholder="Volume (opsional)"
+                        className="text-xs px-2 py-1 rounded border border-stone-200"
+                      />
+                      <input
+                        type="text"
+                        value={editRefDraft.pages ?? ''}
+                        onChange={(e) =>
+                          setEditRefDraft((p) => ({ ...p, pages: e.target.value }))
+                        }
+                        placeholder="Halaman (opsional)"
+                        className="text-xs px-2 py-1 rounded border border-stone-200"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={editRefDraft.doi ?? ''}
+                      onChange={(e) =>
+                        setEditRefDraft((p) => ({ ...p, doi: e.target.value }))
+                      }
+                      placeholder="DOI (opsional)"
+                      className="w-full text-xs font-mono px-2 py-1 rounded border border-stone-200"
+                    />
+                    <div className="flex justify-end gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditingRefId(null)}
+                        className="px-2.5 py-1 rounded bg-stone-100 text-stone-700 text-[11px] cursor-pointer"
                       >
-                        <CheckCircle2 className="w-3 h-3" /> Valid
-                      </span>
-                    )}
-                    {ref.verificationStatus === 'not_found' && (
-                      <span
-                        title="Tidak ditemukan di Crossref — periksa kemungkinan sitasi halusinasi AI"
-                        className="inline-flex items-center gap-0.5 text-[10px] font-medium text-red-700 bg-red-50 px-1.5 py-0.5 rounded"
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => saveEditRef(ref.id)}
+                        className="px-2.5 py-1 rounded bg-stone-900 text-white text-[11px] font-medium cursor-pointer"
                       >
-                        <ShieldAlert className="w-3 h-3" /> Cek!
-                      </span>
-                    )}
+                        Simpan
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleVerifyRef(ref)}
-                      disabled={verifyingId === ref.id}
-                      title="Verifikasi ke Crossref (Anti-Halusinasi)"
-                      className="p-1 rounded hover:bg-stone-100 text-stone-500 hover:text-emerald-700 cursor-pointer"
-                    >
-                      {verifyingId === ref.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <SearchCheck className="w-3.5 h-3.5" />
+                );
+              }
+
+              return (
+                <div
+                  key={ref.id}
+                  className="bg-white rounded-xl border border-stone-200/90 p-2.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono text-[11px] font-semibold text-violet-700 bg-violet-50 px-1.5 py-0.5 rounded truncate">
+                        @{ref.key}
+                      </span>
+                      {ref.verificationStatus === 'verified' && (
+                        <span
+                          title="Terverifikasi di Crossref"
+                          className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"
+                        >
+                          <CheckCircle2 className="w-3 h-3" /> Valid
+                        </span>
                       )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onInsertCitation(ref.key)}
-                      className="text-[11px] font-medium px-2 py-0.5 rounded bg-stone-900 text-white hover:bg-stone-700 cursor-pointer"
-                    >
-                      + Sitasi
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteReference(ref.id)}
-                      title="Hapus Referensi"
-                      className="p-1 text-stone-400 hover:text-red-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                      {ref.verificationStatus === 'not_found' && (
+                        <span
+                          title="Tidak ditemukan di Crossref — periksa kemungkinan sitasi halusinasi AI"
+                          className="inline-flex items-center gap-0.5 text-[10px] font-medium text-red-700 bg-red-50 px-1.5 py-0.5 rounded"
+                        >
+                          <ShieldAlert className="w-3 h-3" /> Cek!
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyRef(ref)}
+                        disabled={verifyingId === ref.id}
+                        title="Verifikasi ke Crossref (Anti-Halusinasi)"
+                        className="p-1 rounded hover:bg-stone-100 text-stone-500 hover:text-emerald-700 cursor-pointer"
+                      >
+                        {verifyingId === ref.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <SearchCheck className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEditRef(ref)}
+                        title="Edit Referensi"
+                        className="p-1 rounded hover:bg-stone-100 text-stone-400 hover:text-stone-800 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onInsertCitation(ref.key)}
+                        className="text-[11px] font-medium px-2 py-0.5 rounded bg-stone-900 text-white hover:bg-stone-700 cursor-pointer"
+                      >
+                        + Sitasi
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteReference(ref.id)}
+                        title="Hapus Referensi"
+                        className="p-1 text-stone-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
+                  <p className="text-[11px] text-stone-600 leading-relaxed">
+                    {formatReferenceEntry(ref, metadata.citationStyle, idx)}
+                  </p>
                 </div>
-                <p className="text-[11px] text-stone-600 leading-relaxed">
-                  {formatReferenceEntry(ref, metadata.citationStyle, idx)}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -760,50 +1121,122 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
               Daftar Gambar & Tabel ({numberedFigures.length})
             </div>
-            {numberedFigures.map((fig) => (
-              <div
-                key={fig.id}
-                className="bg-white rounded-xl border border-stone-200/90 p-2.5 space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-stone-800">
-                    {fig.kind === 'figure' ? (
-                      <ImageIcon className="w-3.5 h-3.5 text-amber-600" />
-                    ) : (
-                      <TableIcon className="w-3.5 h-3.5 text-sky-600" />
+            {numberedFigures.map((fig) => {
+              if (editingFigId === fig.id) {
+                return (
+                  <div
+                    key={fig.id}
+                    className="bg-white rounded-xl border border-stone-300 p-2.5 space-y-2"
+                  >
+                    <input
+                      type="text"
+                      value={editFigCaption}
+                      onChange={(e) => setEditFigCaption(e.target.value)}
+                      className="w-full text-xs px-2 py-1 rounded border border-stone-200"
+                      placeholder="Judul / Caption"
+                    />
+                    <select
+                      value={editFigChapterId}
+                      onChange={(e) => setEditFigChapterId(e.target.value)}
+                      className="w-full text-xs px-2 py-1 rounded border border-stone-200 bg-white"
+                    >
+                      {chapters.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.title} {c.subtitle ? `— ${c.subtitle}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {fig.kind === 'table' && (
+                      <textarea
+                        rows={4}
+                        value={editFigCsv}
+                        onChange={(e) => setEditFigCsv(e.target.value)}
+                        className="w-full text-[11px] font-mono p-2 rounded border border-stone-200"
+                      />
                     )}
-                    {fig.numberLabel}
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onInsertFigureRef(fig.id)}
-                      className="text-[10px] font-medium px-2 py-0.5 rounded bg-stone-900 text-white hover:bg-stone-700 cursor-pointer"
-                    >
-                      + Rujuk
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteFigure(fig.id)}
-                      className="p-1 text-stone-400 hover:text-red-600 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingFigId(null)}
+                        className="px-2.5 py-1 rounded bg-stone-100 text-stone-700 text-[11px] cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => saveEditFigure(fig)}
+                        className="px-2.5 py-1 rounded bg-stone-900 text-white text-[11px] font-medium cursor-pointer"
+                      >
+                        Simpan
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={fig.id}
+                  className="bg-white rounded-xl border border-stone-200/90 p-2.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-stone-800">
+                      {fig.kind === 'figure' ? (
+                        <ImageIcon className="w-3.5 h-3.5 text-amber-600" />
+                      ) : (
+                        <TableIcon className="w-3.5 h-3.5 text-sky-600" />
+                      )}
+                      {fig.numberLabel}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onInsertFigureRef(fig.id)}
+                        title="Sisipkan teks rujukan (mis. Gambar 3.1)"
+                        className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-900 text-white hover:bg-stone-700 cursor-pointer"
+                      >
+                        + Rujuk
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onInsertFigureEmbed(fig.id)}
+                        title="Sisipkan blok gambar/tabel tepat di posisi kursor saat ekspor DOCX/PDF"
+                        className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 hover:bg-amber-200 cursor-pointer"
+                      >
+                        + Blok
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEditFigure(fig)}
+                        title="Edit Gambar/Tabel"
+                        className="p-1 text-stone-400 hover:text-stone-800 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteFigure(fig.id)}
+                        title="Hapus"
+                        className="p-1 text-stone-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-stone-600 leading-snug">{fig.caption}</p>
+                  {fig.imageDataUrl && (
+                    <img
+                      src={fig.imageDataUrl}
+                      alt={fig.caption}
+                      className="w-full h-20 object-contain rounded border border-stone-100 bg-stone-50"
+                    />
+                  )}
+                  <div className="text-[10px] font-mono text-stone-400">
+                    Rujuk: [[ref:{fig.id}]] · Posisi: [[embed:{fig.id}]]
                   </div>
                 </div>
-                <p className="text-[11px] text-stone-600 leading-snug">{fig.caption}</p>
-                {fig.imageDataUrl && (
-                  <img
-                    src={fig.imageDataUrl}
-                    alt={fig.caption}
-                    className="w-full h-20 object-contain rounded border border-stone-100 bg-stone-50"
-                  />
-                )}
-                <div className="text-[10px] font-mono text-stone-400">
-                  Tag: [[ref:{fig.id}]]
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -886,7 +1319,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
           <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2.5">
             <div className="text-xs font-semibold text-stone-800">
-              Kustomisasi Ekspor DOCX (A4)
+              Kustomisasi Ekspor DOCX & PDF (A4)
             </div>
 
             <div className="grid grid-cols-2 gap-2">

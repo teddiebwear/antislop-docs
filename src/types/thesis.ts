@@ -67,6 +67,15 @@ export interface ThesisDocument {
   chapters: Chapter[];
   references: ReferenceItem[];
   figures: FigureItem[];
+  ignoredDiagnostics?: string[]; // keys like "ruleId::matchedText"
+}
+
+export interface ThesisProjectSummary {
+  id: string;
+  title: string;
+  author: string;
+  updatedAt: string;
+  chapterCount: number;
 }
 
 export interface ThesisSnapshot {

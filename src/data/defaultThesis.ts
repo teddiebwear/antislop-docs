@@ -1,4 +1,4 @@
-import { ThesisDocument, ThesisMetadata } from '../types/thesis';
+import type { ThesisDocument, ThesisMetadata } from '../types/thesis';
 
 export interface CampusPreset {
   id: string;
