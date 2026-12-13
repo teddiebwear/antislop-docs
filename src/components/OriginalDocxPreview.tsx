@@ -6,6 +6,7 @@ import {
   Download,
   RotateCcw,
   Pencil,
+  Eye,
   ZoomIn,
   ZoomOut,
   FileUp,
@@ -17,12 +18,14 @@ interface OriginalDocxPreviewProps {
   originalDocxBase64: string;
   fileName: string;
   pendingPatches: PendingDocxPatch[];
+  freeEditMode: boolean;
   wordCount: number;
   diagnosticCount: number;
   isApplying: boolean;
+  onToggleFreeEdit: () => void;
+  onManualEditsChange: (manualPatches: PendingDocxPatch[], livePlainText: string) => void;
   onApplyAndDownloadOriginal: () => void;
   onClearPendingPatches: () => void;
-  onSwitchToEditor: () => void;
   onDropDocumentFile: (file: File) => void;
 }
 
@@ -30,24 +33,29 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
   originalDocxBase64,
   fileName,
   pendingPatches,
+  freeEditMode,
   wordCount,
   diagnosticCount,
   isApplying,
+  onToggleFreeEdit,
+  onManualEditsChange,
   onApplyAndDownloadOriginal,
   onClearPendingPatches,
-  onSwitchToEditor,
   onDropDocumentFile,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [zoomPct, setZoomPct] = useState(95);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [manualEditCount, setManualEditCount] = useState(0);
 
+  // Render faithful original .docx once per binary change
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !originalDocxBase64) return;
     let cancelled = false;
     setRenderError(null);
+    setManualEditCount(0);
     el.innerHTML = '';
 
     const buffer = base64ToArrayBuffer(originalDocxBase64);
@@ -59,18 +67,78 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
       ignoreFonts: false,
       breakPages: true,
       useBase64URL: true,
-    }).catch((err) => {
-      if (!cancelled) {
-        setRenderError(
-          err instanceof Error ? err.message : 'Gagal merender pratinjau fisik .docx'
-        );
-      }
-    });
+    })
+      .then(() => {
+        if (cancelled || !el) return;
+        // Snapshot original text of every paragraph so manual edits can be diffed & patched back to XML
+        const paragraphs = el.querySelectorAll('p');
+        paragraphs.forEach((p, idx) => {
+          const txt = (p.textContent ?? '').replace(/\u00A0/g, ' ');
+          if (txt.trim().length > 0) {
+            p.setAttribute('data-orig-idx', String(idx));
+            p.setAttribute('data-orig-text', txt);
+          }
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setRenderError(
+            err instanceof Error ? err.message : 'Gagal merender pratinjau fisik .docx'
+          );
+        }
+      });
 
     return () => {
       cancelled = true;
     };
   }, [originalDocxBase64]);
+
+  // Toggle contentEditable directly on the faithful rendered .docx pages
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const paragraphs = el.querySelectorAll('p[data-orig-text]');
+    paragraphs.forEach((p) => {
+      const htmlEl = p as HTMLElement;
+      htmlEl.contentEditable = freeEditMode ? 'true' : 'false';
+      htmlEl.spellcheck = false;
+      if (freeEditMode) {
+        htmlEl.classList.add('docx-editable-block');
+      } else {
+        htmlEl.classList.remove('docx-editable-block');
+      }
+    });
+  }, [freeEditMode, originalDocxBase64]);
+
+  const handleContainerInput = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    const paragraphs = Array.from(el.querySelectorAll('p[data-orig-text]'));
+    const manualPatches: PendingDocxPatch[] = [];
+    const liveLines: string[] = [];
+
+    for (const p of paragraphs) {
+      const orig = p.getAttribute('data-orig-text') ?? '';
+      const idx = p.getAttribute('data-orig-idx') ?? '0';
+      const current = (p.textContent ?? '').replace(/\u00A0/g, ' ');
+      if (current.trim()) liveLines.push(current);
+
+      if (orig && current !== orig) {
+        manualPatches.push({
+          id: `manual-p-${idx}`,
+          ruleId: 'manual-edit',
+          title: 'Suntingan Manual',
+          matchedText: orig,
+          suggestion: current,
+        });
+      }
+    }
+
+    setManualEditCount(manualPatches.length);
+    onManualEditsChange(manualPatches, liveLines.join('\n'));
+  };
+
+  const totalPending = pendingPatches.length;
 
   return (
     <div
@@ -103,24 +171,38 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
         </div>
       )}
 
-      {/* Material 3 Non-Destructive Protection Banner */}
+      {/* Material 3 Non-Destructive Protection & Free-Edit Banner */}
       <div className="no-print px-4 py-2.5 bg-[#EDF2FA] border-b border-[#D3E3FD] flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-7 h-7 rounded-full bg-[#D3E3FD] text-[#0B57D0] flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-4 h-4" />
+          <span
+            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+              freeEditMode
+                ? 'bg-[#0B57D0] text-white'
+                : 'bg-[#D3E3FD] text-[#0B57D0]'
+            }`}
+          >
+            {freeEditMode ? (
+              <Pencil className="w-3.5 h-3.5" />
+            ) : (
+              <ShieldCheck className="w-4 h-4" />
+            )}
           </span>
           <div className="min-w-0">
             <div className="text-xs font-semibold text-[#041E49] truncate">
-              Mode Pratinjau Fisik Asli (Non-Destruktif) — {fileName}
+              {freeEditMode
+                ? `Mode Sunting Bebas (Fisik Asli Terjaga) — ${fileName}`
+                : `Mode Pratinjau Fisik Asli (Non-Destruktif) — ${fileName}`}
             </div>
             <div className="text-[11px] text-[#444746]">
-              Logo, tata letak, margin, dan tabel asli dipertahankan 100%. Klik perbaikan di panel kanan untuk mengantrekan patch.
+              {freeEditMode
+                ? 'Klik langsung paragraf atau sel tabel mana saja di kertas untuk menyunting. Logo, margin, dan gaya asli tetap utuh 100%.'
+                : 'Logo, tata letak, margin, dan tabel asli dipertahankan 100%. File fisik tidak berubah sampai Anda menerapkan perubahan.'}
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {pendingPatches.length > 0 && (
+          {totalPending > 0 && (
             <>
               <button
                 type="button"
@@ -128,7 +210,7 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white hover:bg-slate-100 border border-[#DDE3EA] text-[#444746] text-[11px] font-medium cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                Batal ({pendingPatches.length})
+                Batal ({totalPending})
               </button>
               <button
                 type="button"
@@ -139,12 +221,12 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
                 <CheckCheck className="w-3.5 h-3.5" />
                 {isApplying
                   ? 'Menerapkan Patch…'
-                  : `Terapkan ${pendingPatches.length} Perbaikan & Unduh DOCX Asli`}
+                  : `Terapkan ${totalPending} Perubahan & Unduh DOCX Asli`}
               </button>
             </>
           )}
 
-          {pendingPatches.length === 0 && (
+          {totalPending === 0 && (
             <button
               type="button"
               onClick={onApplyAndDownloadOriginal}
@@ -157,16 +239,29 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
 
           <button
             type="button"
-            onClick={onSwitchToEditor}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#D3E3FD] hover:bg-[#C2D7FC] text-[#041E49] text-[11px] font-semibold cursor-pointer"
+            onClick={onToggleFreeEdit}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+              freeEditMode
+                ? 'bg-[#041E49] text-white hover:bg-slate-800'
+                : 'bg-[#D3E3FD] hover:bg-[#C2D7FC] text-[#041E49]'
+            }`}
           >
-            <Pencil className="w-3 h-3" />
-            Sunting Bebas
+            {freeEditMode ? (
+              <>
+                <Eye className="w-3.5 h-3.5" />
+                Selesai Sunting
+              </>
+            ) : (
+              <>
+                <Pencil className="w-3.5 h-3.5" />
+                Sunting Bebas
+              </>
+            )}
           </button>
         </div>
       </div>
 
-      {/* Faithful DOCX Canvas */}
+      {/* Faithful DOCX Canvas (with in-place contentEditable when freeEditMode is active) */}
       <div className="flex-1 overflow-auto p-6">
         {renderError ? (
           <div className="max-w-lg mx-auto bg-white rounded-2xl border border-red-200 p-6 text-center shadow-xs">
@@ -174,13 +269,6 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
               Gagal menampilkan pratinjau fisik .docx
             </div>
             <p className="text-xs text-slate-600 mt-1">{renderError}</p>
-            <button
-              type="button"
-              onClick={onSwitchToEditor}
-              className="mt-3 px-4 py-1.5 rounded-full bg-[#0B57D0] text-white text-xs font-medium cursor-pointer"
-            >
-              Buka di Mode Editor
-            </button>
           </div>
         ) : (
           <div
@@ -190,26 +278,35 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
             }}
             className="mx-auto transition-transform"
           >
-            <div ref={containerRef} className="docx-preview-host" />
+            <div
+              ref={containerRef}
+              onInput={handleContainerInput}
+              className="docx-preview-host"
+            />
           </div>
         )}
       </div>
 
-      {/* Material 3 + LibreOffice Status Bar */}
+      {/* Material 3 Status Bar */}
       <footer className="no-print h-7 shrink-0 px-3 bg-[#F0F4F9] border-t border-[#DDE3EA] flex items-center justify-between text-[11px] text-[#444746] select-none">
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-semibold text-[#1F1F1F] truncate">{fileName}</span>
           <span className="text-slate-300">|</span>
           <span className="font-mono">{wordCount.toLocaleString('id-ID')} kata</span>
           <span className="hidden md:inline text-[#0B57D0] font-medium">
-            Fisik Asli Terlindungi
+            {freeEditMode ? 'Sunting Langsung di Fisik Asli' : 'Fisik Asli Terlindungi'}
           </span>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          {pendingPatches.length > 0 && (
+          {manualEditCount > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 text-[10px] font-semibold">
+              {manualEditCount} suntingan manual
+            </span>
+          )}
+          {totalPending > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-[#D3E3FD] text-[#041E49] text-[10px] font-semibold">
-              {pendingPatches.length} siap diterapkan
+              {totalPending} siap diterapkan
             </span>
           )}
           <span

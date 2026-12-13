@@ -25,6 +25,22 @@
   margin-bottom: 0 !important;
 }
 
+.docx-editable-block {
+  cursor: text;
+  border-radius: 3px;
+  transition: background-color 120ms ease, outline-color 120ms ease;
+}
+
+.docx-editable-block:hover {
+  background-color: rgba(11, 87, 208, 0.05);
+}
+
+.docx-editable-block:focus {
+  outline: 2px solid rgba(11, 87, 208, 0.45);
+  outline-offset: 2px;
+  background-color: rgba(211, 227, 253, 0.25);
+}
+
 /* Academic Paper Styling inside TipTap */
 .thesis-paper {
   font-family: 'Newsreader', 'Times New Roman', Georgia, serif;

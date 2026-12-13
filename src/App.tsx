@@ -99,7 +99,7 @@ export function App() {
   const [zenMode, setZenMode] = useState(false);
   const [showLeftSidebar, setShowLeftSidebar] = useState(true);
   const [showRightInspector, setShowRightInspector] = useState(true);
-  const [viewMode, setViewMode] = useState<'original' | 'editor'>('editor');
+  const [viewMode, setViewMode] = useState<'original' | 'free_edit' | 'editor'>('editor');
   const [isApplyingPatches, setIsApplyingPatches] = useState(false);
   const [showAlignment, setShowAlignment] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
@@ -287,7 +287,8 @@ export function App() {
   }, []);
 
   const hasOriginalDocx = Boolean(thesis.originalDocxBase64);
-  const isOriginalPreviewMode = hasOriginalDocx && viewMode === 'original';
+  const isOriginalPreviewMode =
+    hasOriginalDocx && (viewMode === 'original' || viewMode === 'free_edit');
   const pendingPatches = thesis.pendingPatches ?? [];
 
   const handleApplyFix = useCallback(
@@ -410,6 +411,22 @@ export function App() {
   const handleClearPendingPatches = useCallback(() => {
     setThesis((prev) => ({ ...prev, pendingPatches: [] }));
   }, []);
+
+  const handleManualDocxEdits = useCallback(
+    (manualPatches: PendingDocxPatch[], livePlainText: string) => {
+      setActivePlainText(livePlainText);
+      setThesis((prev) => {
+        const autoPatches = (prev.pendingPatches ?? []).filter(
+          (p) => p.ruleId !== 'manual-edit'
+        );
+        return {
+          ...prev,
+          pendingPatches: [...autoPatches, ...manualPatches],
+        };
+      });
+    },
+    []
+  );
 
   const handleApplyDetectedFormat = useCallback((docType: DocumentType) => {
     const patch = getMetadataPatchForDocumentType(docType);
@@ -1111,18 +1128,18 @@ export function App() {
                         : 'text-[#444746] hover:text-[#1F1F1F]'
                     }`}
                   >
-                    Fisik Asli
+                    Pratinjau Asli
                   </button>
                   <button
                     type="button"
-                    onClick={() => setViewMode('editor')}
+                    onClick={() => setViewMode('free_edit')}
                     className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer transition-colors ${
-                      viewMode === 'editor'
+                      viewMode === 'free_edit'
                         ? 'bg-[#0B57D0] text-white'
                         : 'text-[#444746] hover:text-[#1F1F1F]'
                     }`}
                   >
-                    Editor
+                    Sunting Bebas
                   </button>
                 </div>
               )}
@@ -1199,12 +1216,16 @@ export function App() {
                 originalDocxBase64={thesis.originalDocxBase64}
                 fileName={thesis.originalFileName || `${thesis.metadata.title}.docx`}
                 pendingPatches={pendingPatches}
+                freeEditMode={viewMode === 'free_edit'}
                 wordCount={analysis?.metrics.wordCount ?? totalWords}
                 diagnosticCount={analysis?.diagnostics.length ?? 0}
                 isApplying={isApplyingPatches}
+                onToggleFreeEdit={() =>
+                  setViewMode((m) => (m === 'free_edit' ? 'original' : 'free_edit'))
+                }
+                onManualEditsChange={handleManualDocxEdits}
                 onApplyAndDownloadOriginal={handleApplyAndDownloadOriginalDocx}
                 onClearPendingPatches={handleClearPendingPatches}
-                onSwitchToEditor={() => setViewMode('editor')}
                 onDropDocumentFile={handleOpenFileAsNewDoc}
               />
             ) : (
