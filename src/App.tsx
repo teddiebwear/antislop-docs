@@ -7,6 +7,7 @@ import {
   DiagnosticItem,
   DocumentType,
   FigureItem,
+  PendingDocxPatch,
   ReferenceItem,
   ThesisDocument,
   ThesisMetadata,
@@ -35,6 +36,11 @@ import { buildCitationOrder, extractCitedKeysFromHtml } from './utils/citations'
 import { computeNumberedFigures } from './utils/figures';
 import { exportThesisToDocx } from './utils/exportDocx';
 import { importDocxFile } from './utils/importDocx';
+import {
+  applyPatchesToOriginalDocx,
+  base64ToArrayBuffer,
+  extractPlainTextFromDocxBase64,
+} from './utils/docxPatcher';
 import { buildAlignmentReport } from './utils/alignment';
 import { htmlToPlainText } from './utils/diff';
 import { analyzeChapterText, getDiagnosticSignature } from './engine/analyzer';
@@ -58,6 +64,7 @@ import { PomodoroWidget } from './components/PomodoroWidget';
 import { ConfirmDialogState, ConfirmModal } from './components/ConfirmModal';
 import { AddonTemplateModal } from './components/AddonTemplateModal';
 import { OfficeMenuBar } from './components/OfficeMenuBar';
+import { OriginalDocxPreview } from './components/OriginalDocxPreview';
 
 function countWordsFromHtml(html: string): number {
   const text = html.replace(/<[^>]+>/g, ' ').trim();
@@ -92,6 +99,8 @@ export function App() {
   const [zenMode, setZenMode] = useState(false);
   const [showLeftSidebar, setShowLeftSidebar] = useState(true);
   const [showRightInspector, setShowRightInspector] = useState(true);
+  const [viewMode, setViewMode] = useState<'original' | 'editor'>('editor');
+  const [isApplyingPatches, setIsApplyingPatches] = useState(false);
   const [showAlignment, setShowAlignment] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [addonsModalTab, setAddonsModalTab] = useState<'templates' | 'addons' | null>(null);
@@ -123,6 +132,18 @@ export function App() {
       mounted = false;
     };
   }, []);
+
+  // Sync viewMode & plainText when switching to a project that has an original .docx
+  useEffect(() => {
+    if (thesis.originalDocxBase64) {
+      setViewMode('original');
+      extractPlainTextFromDocxBase64(thesis.originalDocxBase64).then((txt) => {
+        if (txt) setActivePlainText(txt);
+      });
+    } else {
+      setViewMode('editor');
+    }
+  }, [thesis.id, thesis.originalDocxBase64]);
 
   const activeChapter = useMemo(
     () =>
@@ -265,17 +286,129 @@ export function App() {
     editorHandleRef.current?.focusDiagnostic(diag);
   }, []);
 
-  const handleApplyFix = useCallback((diag: DiagnosticItem) => {
-    editorHandleRef.current?.applyFix(diag);
-    setActiveDiagnosticId(null);
-  }, []);
+  const hasOriginalDocx = Boolean(thesis.originalDocxBase64);
+  const isOriginalPreviewMode = hasOriginalDocx && viewMode === 'original';
+  const pendingPatches = thesis.pendingPatches ?? [];
 
-  const handleApplyAllFixes = useCallback((diags: DiagnosticItem[]) => {
-    const count = editorHandleRef.current?.applyAllFixes(diags) ?? 0;
-    if (count > 0) {
+  const handleApplyFix = useCallback(
+    (diag: DiagnosticItem) => {
+      if (diag.suggestion === undefined) return;
+      if (isOriginalPreviewMode) {
+        const patch: PendingDocxPatch = {
+          id: `patch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          ruleId: diag.ruleId,
+          title: diag.title,
+          matchedText: diag.matchedText,
+          suggestion: diag.suggestion,
+        };
+        setThesis((prev) => {
+          const existing = prev.pendingPatches ?? [];
+          if (
+            existing.some(
+              (p) =>
+                p.matchedText === patch.matchedText && p.suggestion === patch.suggestion
+            )
+          ) {
+            return prev;
+          }
+          return { ...prev, pendingPatches: [...existing, patch] };
+        });
+        setSaveState({
+          status: 'saved',
+          label: `Diantrekan: "${diag.matchedText}" → "${diag.suggestion}"`,
+        });
+        return;
+      }
+      editorHandleRef.current?.applyFix(diag);
       setActiveDiagnosticId(null);
-      setSaveState({ status: 'saved', label: `${count} isu diperbaiki otomatis` });
+    },
+    [isOriginalPreviewMode]
+  );
+
+  const handleApplyAllFixes = useCallback(
+    (diags: DiagnosticItem[]) => {
+      if (isOriginalPreviewMode) {
+        const fixable = diags.filter((d) => d.suggestion !== undefined);
+        if (fixable.length === 0) return;
+        setThesis((prev) => {
+          const existing = prev.pendingPatches ?? [];
+          const added: PendingDocxPatch[] = [];
+          for (const d of fixable) {
+            if (
+              !existing.some(
+                (p) => p.matchedText === d.matchedText && p.suggestion === d.suggestion
+              ) &&
+              !added.some(
+                (p) => p.matchedText === d.matchedText && p.suggestion === d.suggestion
+              )
+            ) {
+              added.push({
+                id: `patch-${Date.now()}-${added.length}`,
+                ruleId: d.ruleId,
+                title: d.title,
+                matchedText: d.matchedText,
+                suggestion: d.suggestion!,
+              });
+            }
+          }
+          return { ...prev, pendingPatches: [...existing, ...added] };
+        });
+        setSaveState({
+          status: 'saved',
+          label: `${fixable.length} perbaikan diantrekan (belum ubah file asli)`,
+        });
+        return;
+      }
+      const count = editorHandleRef.current?.applyAllFixes(diags) ?? 0;
+      if (count > 0) {
+        setActiveDiagnosticId(null);
+        setSaveState({ status: 'saved', label: `${count} isu diperbaiki otomatis` });
+      }
+    },
+    [isOriginalPreviewMode]
+  );
+
+  const handleApplyAndDownloadOriginalDocx = useCallback(async () => {
+    if (!thesis.originalDocxBase64) return;
+    setIsApplyingPatches(true);
+    try {
+      const patches = thesis.pendingPatches ?? [];
+      if (patches.length === 0) {
+        const blob = new Blob([base64ToArrayBuffer(thesis.originalDocxBase64)], {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        });
+        saveAs(blob, thesis.originalFileName || `${thesis.metadata.title || 'dokumen'}.docx`);
+        return;
+      }
+      const { patchedBase64, blob, appliedCount } = await applyPatchesToOriginalDocx(
+        thesis.originalDocxBase64,
+        patches
+      );
+      const updatedPlain = await extractPlainTextFromDocxBase64(patchedBase64);
+      setThesis((prev) => ({
+        ...prev,
+        originalDocxBase64: patchedBase64,
+        pendingPatches: [],
+      }));
+      setActivePlainText(updatedPlain);
+      const outName = (thesis.originalFileName || 'dokumen.docx').replace(
+        /\.docx$/i,
+        '-diperbaiki.docx'
+      );
+      saveAs(blob, outName);
+      setSaveState({
+        status: 'saved',
+        label: `${appliedCount} perbaikan diterapkan ke DOCX asli`,
+      });
+    } catch {
+      alert('Gagal menerapkan perbaikan ke XML dokumen asli.');
+    } finally {
+      setIsApplyingPatches(false);
     }
+  }, [thesis.originalDocxBase64, thesis.originalFileName, thesis.pendingPatches, thesis.metadata.title]);
+
+  const handleClearPendingPatches = useCallback(() => {
+    setThesis((prev) => ({ ...prev, pendingPatches: [] }));
   }, []);
 
   const handleApplyDetectedFormat = useCallback((docType: DocumentType) => {
@@ -512,6 +645,9 @@ export function App() {
         references: [],
         figures: [],
         ignoredDiagnostics: [],
+        originalDocxBase64: imported.originalDocxBase64,
+        originalFileName: imported.fileName,
+        pendingPatches: [],
       };
 
       const saved = await createProjectFromDocumentAsync(newDoc);
@@ -520,6 +656,12 @@ export function App() {
       setThesis(saved);
       setSnapshots([]);
       setActiveChapterId(firstChapter.id);
+      if (imported.originalDocxBase64) {
+        setViewMode('original');
+        if (imported.plainText) setActivePlainText(imported.plainText);
+      } else {
+        setViewMode('editor');
+      }
       setInspectorTab('audit');
       setSaveState({
         status: 'saved',
@@ -942,22 +1084,50 @@ export function App() {
 
         {/* Center: Main Universal Document Editor */}
         <main className="flex-1 flex flex-col min-w-0 h-full">
-          {/* Top Status Strip */}
-          <header className="h-11 shrink-0 px-4 bg-[#F8F7F3] border-b border-stone-200/80 flex items-center justify-between gap-3">
+          {/* Top Status Strip (Material Design 3) */}
+          <header className="h-11 shrink-0 px-4 bg-[#F7F9FC] border-b border-[#DDE3EA] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               {enabledAddons.includes('autodetect') && (
                 <button
                   type="button"
                   onClick={() => setInspectorTab('audit')}
                   title={`Format terdeteksi: ${detection.label} (${detection.confidence}%)`}
-                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100/90 text-amber-900 border border-amber-200 text-[10px] font-semibold cursor-pointer hover:bg-amber-200/80"
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#D3E3FD] text-[#041E49] text-[10px] font-semibold cursor-pointer hover:bg-[#C2D7FC]"
                 >
                   <ScanSearch className="w-3 h-3" />
                   {DOCUMENT_TYPE_REGISTRY[detection.detectedType].shortLabel}
-                  <span className="font-mono opacity-75">{detection.confidence}%</span>
+                  <span className="font-mono opacity-80">{detection.confidence}%</span>
                 </button>
               )}
-              <span className="text-xs font-semibold text-stone-800 truncate">
+
+              {hasOriginalDocx && (
+                <div className="inline-flex rounded-full bg-[#E8EEF6] p-0.5 border border-[#DDE3EA] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('original')}
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer transition-colors ${
+                      viewMode === 'original'
+                        ? 'bg-[#0B57D0] text-white'
+                        : 'text-[#444746] hover:text-[#1F1F1F]'
+                    }`}
+                  >
+                    Fisik Asli
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('editor')}
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer transition-colors ${
+                      viewMode === 'editor'
+                        ? 'bg-[#0B57D0] text-white'
+                        : 'text-[#444746] hover:text-[#1F1F1F]'
+                    }`}
+                  >
+                    Editor
+                  </button>
+                </div>
+              )}
+
+              <span className="text-xs font-semibold text-[#1F1F1F] truncate">
                 {zenMode
                   ? `${activeChapter.title} — Mode Fokus (Zen)`
                   : thesis.metadata.title}
@@ -1022,27 +1192,42 @@ export function App() {
             </div>
           </header>
 
-          {/* WYSIWYG Editor */}
+          {/* Main Workspace: Faithful Original .docx Preview OR TipTap Editor */}
           <div className="flex-1 min-h-0">
-            <ThesisEditor
-              projectId={thesis.id}
-              chapter={activeChapter}
-              metadata={thesis.metadata}
-              enabledAddons={enabledAddons}
-              diagnostics={analysis?.diagnostics ?? []}
-              activeDiagnosticId={activeDiagnosticId}
-              enabledCategories={enabledCategories}
-              zenMode={zenMode}
-              references={thesis.references}
-              numberedFigures={numberedFigures}
-              onChangeContent={handleChangeContent}
-              onUpdateMetadata={handleUpdateMetadata}
-              onSelectDiagnostic={handleSelectDiagnosticFromEditor}
-              onOpenCitationPicker={() => setInspectorTab('references')}
-              onOpenFigurePicker={() => setInspectorTab('media')}
-              onDropDocumentFile={handleImportDocx}
-              editorHandleRef={editorHandleRef}
-            />
+            {isOriginalPreviewMode && thesis.originalDocxBase64 ? (
+              <OriginalDocxPreview
+                originalDocxBase64={thesis.originalDocxBase64}
+                fileName={thesis.originalFileName || `${thesis.metadata.title}.docx`}
+                pendingPatches={pendingPatches}
+                wordCount={analysis?.metrics.wordCount ?? totalWords}
+                diagnosticCount={analysis?.diagnostics.length ?? 0}
+                isApplying={isApplyingPatches}
+                onApplyAndDownloadOriginal={handleApplyAndDownloadOriginalDocx}
+                onClearPendingPatches={handleClearPendingPatches}
+                onSwitchToEditor={() => setViewMode('editor')}
+                onDropDocumentFile={handleOpenFileAsNewDoc}
+              />
+            ) : (
+              <ThesisEditor
+                projectId={thesis.id}
+                chapter={activeChapter}
+                metadata={thesis.metadata}
+                enabledAddons={enabledAddons}
+                diagnostics={analysis?.diagnostics ?? []}
+                activeDiagnosticId={activeDiagnosticId}
+                enabledCategories={enabledCategories}
+                zenMode={zenMode}
+                references={thesis.references}
+                numberedFigures={numberedFigures}
+                onChangeContent={handleChangeContent}
+                onUpdateMetadata={handleUpdateMetadata}
+                onSelectDiagnostic={handleSelectDiagnosticFromEditor}
+                onOpenCitationPicker={() => setInspectorTab('references')}
+                onOpenFigurePicker={() => setInspectorTab('media')}
+                onDropDocumentFile={handleOpenFileAsNewDoc}
+                editorHandleRef={editorHandleRef}
+              />
+            )}
           </div>
         </main>
 
@@ -1051,6 +1236,8 @@ export function App() {
           <InspectorPanel
             activeTab={inspectorTab}
             onChangeTab={setInspectorTab}
+            isOriginalPreviewMode={isOriginalPreviewMode}
+            queuedPatchCount={pendingPatches.length}
             enabledAddons={enabledAddons}
             detection={detection}
             onApplyDetectedFormat={handleApplyDetectedFormat}

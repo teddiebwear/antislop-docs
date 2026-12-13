@@ -119,18 +119,18 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   };
 
   return (
-    <aside className="no-print w-64 shrink-0 bg-[#EFECE5] border-r border-stone-200/90 flex flex-col h-full">
+    <aside className="no-print w-64 shrink-0 bg-[#F7F9FC] border-r border-[#DDE3EA] flex flex-col h-full">
       {/* Brand Header */}
-      <div className="px-4 py-3 border-b border-stone-200/80 space-y-2">
+      <div className="px-4 py-3 border-b border-[#DDE3EA] space-y-2.5">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-stone-900 text-amber-300 flex items-center justify-center shadow-sm">
+          <div className="w-8 h-8 rounded-xl bg-[#0B57D0] text-white flex items-center justify-center shadow-xs">
             <ShieldCheck className="w-4.5 h-4.5" />
           </div>
           <div>
-            <h1 className="text-sm font-bold tracking-tight text-stone-900 leading-tight">
+            <h1 className="text-sm font-bold tracking-tight text-[#1F1F1F] leading-tight">
               AntiSlop Docs
             </h1>
-            <p className="text-[11px] text-stone-500">Pemeriksa & Editor Dokumen</p>
+            <p className="text-[11px] text-[#5F6368]">Pemeriksa & Editor Dokumen</p>
           </div>
         </div>
 
@@ -205,7 +205,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
         <button
           type="button"
           onClick={() => onOpenAddons('templates')}
-          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-amber-300 text-[11px] font-semibold transition-colors cursor-pointer"
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#D3E3FD] hover:bg-[#C2D7FC] text-[#041E49] text-[11px] font-semibold transition-colors cursor-pointer"
         >
           <Puzzle className="w-3.5 h-3.5" />
           Template & Add-on
@@ -352,10 +352,10 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             <div
               key={ch.id}
               onClick={() => onSelectChapter(ch.id)}
-              className={`group relative rounded-lg px-2.5 py-2 cursor-pointer transition-all ${
+              className={`group relative rounded-xl px-2.5 py-2 cursor-pointer transition-all ${
                 isActive
-                  ? 'bg-white shadow-sm ring-1 ring-stone-200/90 text-stone-900'
-                  : 'text-stone-700 hover:bg-stone-200/60'
+                  ? 'bg-[#D3E3FD]/80 text-[#041E49] font-medium'
+                  : 'text-[#444746] hover:bg-[#E8EEF6]'
               }`}
             >
               <div className="flex items-start justify-between gap-1">
@@ -449,10 +449,10 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
       </div>
 
       {/* Footer Export Actions */}
-      <div className="p-3 border-t border-stone-200/80 bg-[#E9E5DC]/70 space-y-2">
-        <div className="flex items-center justify-between text-[11px] text-stone-600 px-1">
+      <div className="p-3 border-t border-[#DDE3EA] bg-[#F0F4F9] space-y-2">
+        <div className="flex items-center justify-between text-[11px] text-[#444746] px-1">
           <span>Total Naskah</span>
-          <span className="font-mono font-semibold text-stone-800">
+          <span className="font-mono font-semibold text-[#1F1F1F]">
             {totalWords.toLocaleString('id-ID')} kata
           </span>
         </div>
@@ -461,7 +461,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           type="button"
           disabled={isExporting}
           onClick={onExportDocx}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-medium shadow-sm transition-colors cursor-pointer"
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           {isExporting ? 'Membuat .docx…' : 'Ekspor Dokumen (.docx)'}

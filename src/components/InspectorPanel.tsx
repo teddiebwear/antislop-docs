@@ -57,6 +57,8 @@ export interface ChapterAuditSummary {
 interface InspectorPanelProps {
   activeTab: InspectorTab;
   onChangeTab: (tab: InspectorTab) => void;
+  isOriginalPreviewMode?: boolean;
+  queuedPatchCount?: number;
   enabledAddons: AddonId[];
   detection: DocumentDetectionResult;
   onApplyDetectedFormat: (type: DocumentType) => void;
@@ -96,6 +98,8 @@ interface InspectorPanelProps {
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   activeTab,
   onChangeTab,
+  isOriginalPreviewMode = false,
+  queuedPatchCount = 0,
   enabledAddons,
   detection,
   onApplyDetectedFormat,
@@ -422,10 +426,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   };
 
   return (
-    <aside className="no-print w-84 shrink-0 bg-[#F8F7F3] border-l border-stone-200/90 flex flex-col h-full">
-      {/* Dynamic Add-on Tabs */}
+    <aside className="no-print w-84 shrink-0 bg-[#F7F9FC] border-l border-[#DDE3EA] flex flex-col h-full">
+      {/* Material 3 Segmented Tabs */}
       <div
-        className="grid p-1.5 gap-1 bg-[#EFECE5] border-b border-stone-200/90"
+        className="grid p-1.5 gap-1 bg-[#EDF2FA] border-b border-[#DDE3EA]"
         style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
       >
         {tabs.map((t) => {
@@ -436,10 +440,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               key={t.id}
               type="button"
               onClick={() => onChangeTab(t.id)}
-              className={`flex items-center justify-center gap-1 py-1.5 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-1 py-1.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
                 active
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
+                  ? 'bg-[#D3E3FD] text-[#041E49] shadow-2xs'
+                  : 'text-[#444746] hover:bg-[#E1E9F4]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -512,11 +516,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <button
               type="button"
               onClick={() => onApplyAllFixes(fixableDiagnostics)}
-              className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
             >
               <Sparkle className="w-4 h-4" />
-              Perbaiki Semua Otomatis ({fixableDiagnostics.length} isu)
+              {isOriginalPreviewMode
+                ? `Antrekan Semua Perbaikan (${fixableDiagnostics.length} isu)`
+                : `Perbaiki Semua Otomatis (${fixableDiagnostics.length} isu)`}
             </button>
+          )}
+          {isOriginalPreviewMode && queuedPatchCount > 0 && (
+            <div className="rounded-xl bg-[#D3E3FD]/60 border border-[#A8C7FA] px-3 py-2 text-[11px] text-[#041E49]">
+              <strong>{queuedPatchCount} perbaikan</strong> menunggu diterapkan ke file DOCX asli. Klik tombol <strong>Terapkan & Unduh DOCX Asli</strong> di bilah atas.
+            </div>
           )}
           {/* Whole-Document Audit Summary */}
           <div className="bg-white rounded-xl border border-stone-200/90 p-2.5">

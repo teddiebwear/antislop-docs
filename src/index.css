@@ -3,9 +3,26 @@
 @layer base {
   body {
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    background-color: #f4f3ee;
-    color: #1c1b18;
+    background-color: #eff3f8;
+    color: #1f1f1f;
   }
+}
+
+/* Faithful Original .docx Preview Canvas (docx-preview) */
+.docx-preview-host .docx-wrapper {
+  background: transparent !important;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+
+.docx-preview-host .docx-wrapper > section.antislop-docx-page {
+  background: #ffffff !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 8px 24px rgba(15, 23, 42, 0.07) !important;
+  border-radius: 4px !important;
+  margin-bottom: 0 !important;
 }
 
 /* Academic Paper Styling inside TipTap */

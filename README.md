@@ -1,12 +1,16 @@
 # AntiSlop Docs — Pemeriksa, Perbaikan Otomatis & Editor Semua Dokumen
 
-Aplikasi **local-first** bergaya ringkas ala **LibreOffice Writer** untuk **memeriksa, memperbaiki otomatis, dan menyunting semua jenis dokumen** — mulai dari **Skripsi, Makalah, Laporan, Proposal, Berita Acara, Notulen Rapat, Surat Resmi, Lamaran Kerja, CV, SOP, hingga Kontrak/MoU**.
+Aplikasi **local-first** untuk **memeriksa, memperbaiki otomatis secara non-destruktif, dan menyunting semua jenis dokumen** — mulai dari **Skripsi, Makalah, Laporan, Proposal, Berita Acara, Notulen Rapat, Surat Resmi, Lamaran Kerja, CV, SOP, hingga Kontrak/MoU** — tanpa merusak tata letak fisik file `.docx` asli sebelum perubahan diterapkan.
 
 ## Fitur Utama
 
-### 1. Menu Bar & Editor Ringkas ala Office Word Processor
-- **Menu Bar Lengkap**: `File` (*Dokumen Baru, Baru dari Template, + Add File / Buka File, Impor, Simpan Snapshot, Ekspor, Cetak PDF*), `Edit` (*Undo/Redo, Cari & Ganti, Salin Teks Bersih, Fix All*), `Tampilan` (*Panel Kiri/Kanan, Zen Mode, Zoom*), `Sisipkan` (*Tabel Inline 3×3, Garis Pemisah, Kutipan, Media, Sitasi*), `Format`, dan `Alat & Add-on`.
-- **Editor WYSIWYG (TipTap)**: Gaya paragraf (`H1–H3`), jenis & ukuran font *live* di kertas, `Bold/Italic/Underline/Coret/Stabilo/Superscript/Subscript`, perataan 4 arah, **Tabel Inline** (termasuk tabel dari impor `.docx`), **Drag-and-Drop** file, **Find & Replace** (`Ctrl+F` / `Ctrl+H`), **Salin Teks Bersih**, dan **Status Bar** bawah (*jumlah kata, karakter, estimasi baca, zoom 85%–130%*).
+### 1. Pratinjau Fisik Asli & Patch Non-Destruktif (`.docx`)
+- Membuka file `.docx` langsung dalam **Mode Pratinjau Fisik Asli** (logo, rata tengah, tabel tanpa border, margin, dan halaman tampil utuh).
+- Perbaikan diantrekan terlebih dahulu lalu ditambal langsung ke `word/document.xml` asli hanya saat Anda mengklik **Terapkan & Unduh DOCX Asli**.
+
+### 2. Menu Bar & Editor Dokumen Lengkap
+- **Menu Bar**: `File` (*Dokumen Baru, Baru dari Template, + Add File, Impor, Simpan Snapshot, Ekspor, Cetak PDF*), `Edit` (*Undo/Redo, Cari & Ganti, Salin Teks Bersih, Fix All*), `Tampilan` (*Panel Kiri/Kanan, Zen Mode, Zoom*), `Sisipkan` (*Tabel Inline 3×3, Garis Pemisah, Kutipan, Media, Sitasi*), `Format`, dan `Alat & Add-on`.
+- **Editor WYSIWYG (TipTap)**: Gaya paragraf (`H1–H3`), jenis & ukuran font *live*, `Bold/Italic/Underline/Coret/Stabilo/Superscript/Subscript`, perataan 4 arah, **Tabel Inline**, **Drag-and-Drop** file, **Find & Replace** (`Ctrl+F` / `Ctrl+H`), **Salin Teks Bersih**, dan **Status Bar** (*jumlah kata, karakter, estimasi baca, zoom 85%–130%*).
 
 ### 2. Sistem Auto-Detect Format Isi Dokumen
 - Mendeteksi otomatis jenis dokumen secara *real-time* (saat mengetik, menempel teks, atau membuka file `.docx`/`.txt`/`.md`) untuk **12 format dokumen**:

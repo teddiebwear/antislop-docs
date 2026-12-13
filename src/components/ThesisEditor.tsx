@@ -618,9 +618,9 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
           </div>
         </div>
       )}
-      {/* LibreOffice-style Focused Formatting Toolbar (hidden in Zen Mode) */}
+      {/* LibreOffice-style Material 3 Formatting Ribbon (hidden in Zen Mode) */}
       {!zenMode && (
-        <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-2 px-3 py-1.5 bg-[#F8F7F3]/95 backdrop-blur border-b border-stone-200/90 flex-wrap">
+        <div className="no-print sticky top-0 z-10 flex items-center justify-between gap-2 px-3 py-1.5 bg-[#F7F9FC] border-b border-[#DDE3EA] flex-wrap">
           <div className="flex items-center gap-0.5 flex-wrap">
             {/* Paragraph Style Selector */}
             <select
@@ -1010,8 +1010,8 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
         </div>
       )}
 
-      {/* Document Canvas (A4 Paper Feel) */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6">
+      {/* Document Canvas (Material 3 + LibreOffice A4 Paper Feel) */}
+      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 bg-[#E9EEF6]">
         <div
           className={`mx-auto bg-white rounded-xl shadow-[0_1px_3px_rgba(0,0,0,0.06),0_8px_24px_rgba(28,27,24,0.04)] border border-stone-200/80 px-8 sm:px-14 py-10 transition-all ${
             zenMode ? 'max-w-[740px] my-4' : 'max-w-[800px]'
@@ -1061,8 +1061,8 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
         </div>
       </div>
 
-      {/* LibreOffice-style Bottom Status Bar */}
-      <footer className="no-print h-7 shrink-0 px-3 bg-[#EFECE5] border-t border-stone-200/90 flex items-center justify-between text-[11px] text-stone-600 select-none">
+      {/* LibreOffice-style Material 3 Bottom Status Bar */}
+      <footer className="no-print h-7 shrink-0 px-3 bg-[#F0F4F9] border-t border-[#DDE3EA] flex items-center justify-between text-[11px] text-[#444746] select-none">
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-semibold text-stone-800 truncate">{chapter.title}</span>
           <span className="hidden sm:inline text-stone-400">|</span>

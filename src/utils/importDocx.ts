@@ -1,7 +1,10 @@
 import mammoth from 'mammoth';
+import { arrayBufferToBase64, extractPlainTextFromDocxBase64 } from './docxPatcher';
 
 export interface ImportedDocxResult {
   html: string;
+  plainText?: string;
+  originalDocxBase64?: string;
   fileName: string;
   warnings: string[];
 }
@@ -94,9 +97,15 @@ export async function importDocxFile(file: File): Promise<ImportedDocxResult> {
   }
 
   const arrayBuffer = await file.arrayBuffer();
-  const result = await mammoth.convertToHtml({ arrayBuffer });
+  const originalDocxBase64 = arrayBufferToBase64(arrayBuffer);
+  const [result, plainText] = await Promise.all([
+    mammoth.convertToHtml({ arrayBuffer }),
+    extractPlainTextFromDocxBase64(originalDocxBase64),
+  ]);
   return {
     html: result.value || '<p></p>',
+    plainText,
+    originalDocxBase64,
     fileName: file.name,
     warnings: result.messages.map((m) => m.message),
   };

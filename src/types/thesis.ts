@@ -100,6 +100,14 @@ export interface ThesisMetadata {
   lineSpacing: 1.5 | 2.0 | 1.15 | 1.0;
 }
 
+export interface PendingDocxPatch {
+  id: string;
+  ruleId: string;
+  title: string;
+  matchedText: string;
+  suggestion: string;
+}
+
 export interface ThesisDocument {
   id: string;
   updatedAt: string;
@@ -108,6 +116,9 @@ export interface ThesisDocument {
   references: ReferenceItem[];
   figures: FigureItem[];
   ignoredDiagnostics?: string[]; // keys like "ruleId::matchedText"
+  originalDocxBase64?: string; // preserved original .docx binary for non-destructive checking
+  originalFileName?: string;
+  pendingPatches?: PendingDocxPatch[];
 }
 
 export interface ThesisProjectSummary {
