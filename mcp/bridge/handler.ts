@@ -28,6 +28,7 @@ import {
   HumanizeMode,
   probeProviderModels,
   rewriteTextWithAi,
+  streamRewriteTextWithAi,
 } from '../ai/rewriter.js';
 
 const LOCAL_BACKUP_DIR = path.join(os.homedir(), '.antislop-backups');
@@ -389,6 +390,67 @@ export async function handleMcpBridgeRequest(
       return true;
     }
 
+    if (method === 'POST' && pathname === '/api/mcp/mendeley/annotations') {
+      const body = await readJsonBody(req);
+      const documentId = typeof body.documentId === 'string' ? body.documentId.trim() : '';
+      if (!documentId) {
+        sendJson(res, 400, { error: 'documentId is required.' });
+        return true;
+      }
+      const limit = typeof body.limit === 'number' ? body.limit : 50;
+      const raw = await getMendeleyClient().getAnnotations(documentId, limit);
+      const annotations = raw.map((a) => {
+        const positions = Array.isArray(a.positions) ? a.positions : [];
+        const pages = Array.from(
+          new Set(
+            positions
+              .map((p) => (p && typeof p === 'object' ? (p as Record<string, unknown>).page : undefined))
+              .filter((p): p is number => typeof p === 'number' && Number.isInteger(p))
+          )
+        ).sort((x, y) => x - y);
+        return {
+          id: a.id ?? null,
+          type: a.type ?? null,
+          text: typeof a.text === 'string' ? a.text : null,
+          color: a.color ?? null,
+          pages,
+          created: a.created ?? null,
+        };
+      });
+      sendJson(res, 200, { annotations });
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/mcp/mendeley/document-text') {
+      const body = await readJsonBody(req);
+      const documentId = typeof body.documentId === 'string' ? body.documentId.trim() : '';
+      if (!documentId) {
+        sendJson(res, 400, { error: 'documentId is required.' });
+        return true;
+      }
+      const bytes = await getMendeleyClient().getFileContent(documentId);
+      if (!bytes) {
+        sendJson(res, 200, { fileAvailable: false, pageCount: 0, text: '' });
+        return true;
+      }
+      const { pageCount, pages } = await extractPdfPages(bytes);
+      const start =
+        typeof body.pageStart === 'number' && body.pageStart >= 1 ? body.pageStart : 1;
+      const end =
+        typeof body.pageEnd === 'number' && body.pageEnd >= start
+          ? Math.min(body.pageEnd, pageCount)
+          : pageCount;
+      const selected = pages.slice(start - 1, end).join('\n\n').trim();
+      sendJson(res, 200, {
+        fileAvailable: true,
+        pageCount,
+        pageStart: start,
+        pageEnd: end,
+        text: selected.slice(0, 200_000),
+      });
+      return true;
+    }
+
     // --- AI REWRITER / PARAPHRASER ENDPOINTS ---
     if (method === 'POST' && pathname === '/api/mcp/ai/rewrite') {
       const body = await readJsonBody(req);
@@ -422,6 +484,52 @@ export async function handleMcpBridgeRequest(
         diagnosticContext,
       });
       sendJson(res, 200, result);
+      return true;
+    }
+
+    // Streaming SSE rewrite endpoint for live token-by-token Humanizer UX
+    if (method === 'POST' && pathname === '/api/mcp/ai/rewrite-stream') {
+      const body = await readJsonBody(req);
+      const text = typeof body.text === 'string' ? body.text : '';
+      const provider = (typeof body.provider === 'string' ? body.provider : 'gemini') as AiProvider;
+      const mode = (typeof body.mode === 'string' ? body.mode : 'anti_slop') as HumanizeMode;
+
+      if (!text.trim()) {
+        sendJson(res, 400, { error: 'text is required.' });
+        return true;
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+      });
+
+      const writeEvent = (event: string, data: unknown) => {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+
+      try {
+        const result = await streamRewriteTextWithAi(
+          {
+            text,
+            mode,
+            provider,
+            model: typeof body.model === 'string' ? body.model : undefined,
+            baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
+            apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
+            documentType: typeof body.documentType === 'string' ? body.documentType : undefined,
+            instruction: typeof body.instruction === 'string' ? body.instruction : undefined,
+          },
+          (delta) => writeEvent('chunk', { delta })
+        );
+        writeEvent('done', result);
+      } catch (err) {
+        writeEvent('error', { error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        res.end();
+      }
       return true;
     }
 

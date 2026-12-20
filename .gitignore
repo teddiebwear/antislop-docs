@@ -4,6 +4,7 @@ dist-mcp/
 bin/
 release/
 src-tauri/target/
+src-tauri/resources/bridge.cjs
 *.log
 .DS_Store
 Thumbs.db

@@ -83,6 +83,12 @@ const AddonTemplateModal = lazy(() =>
 const OriginalDocxPreview = lazy(() =>
   import('./components/OriginalDocxPreview').then((m) => ({ default: m.OriginalDocxPreview }))
 );
+const BackupModal = lazy(() =>
+  import('./components/BackupModal').then((m) => ({ default: m.BackupModal }))
+);
+const TutorialModal = lazy(() =>
+  import('./components/TutorialModal').then((m) => ({ default: m.TutorialModal }))
+);
 
 function countWordsFromHtml(html: string): number {
   const text = html.replace(/<[^>]+>/g, ' ').trim();
@@ -136,6 +142,14 @@ export function App() {
   const [isApplyingPatches, setIsApplyingPatches] = useState(false);
   const [showAlignment, setShowAlignment] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
+  const [showBackupModal, setShowBackupModal] = useState(false);
+  const [showTutorial, setShowTutorial] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('antislop_tutorial_seen_v1') !== 'true';
+    } catch {
+      return false;
+    }
+  });
   const [addonsModalTab, setAddonsModalTab] = useState<'templates' | 'addons' | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -1184,6 +1198,7 @@ export function App() {
             onImportJson={handleImportJson}
             onQuickSaveSnapshot={handleQuickSaveSnapshot}
             onRunLocalAutoBackup={() => void handleRunLocalAutoBackup()}
+            onOpenBackupManager={() => setShowBackupModal(true)}
             onExportDocx={handleExportDocx}
             onExportMarkdown={handleExportMarkdown}
             onExportPlainText={handleExportPlainText}
@@ -1216,6 +1231,7 @@ export function App() {
               setShowRightInspector(true);
               setInspectorTab('humanizer');
             }}
+            onOpenTutorial={() => setShowTutorial(true)}
             onOpenAlignment={() => setShowAlignment(true)}
             onOpenSnapshots={() => setShowSnapshots(true)}
             editorHandleRef={editorHandleRef}
@@ -1394,7 +1410,19 @@ export function App() {
                   onClearPendingPatches={handleClearPendingPatches}
                   onDropDocumentFile={handleOpenFileAsNewDoc}
                 />
-              </Suspense>
+                {/* Interactive In-App Tutorial / Walkthrough Modal */}
+        {showTutorial && (
+          <TutorialModal
+            onClose={() => setShowTutorial(false)}
+            onJumpToTab={(tab) => {
+              setShowRightInspector(true);
+              setInspectorTab(tab);
+            }}
+            onOpenTemplates={() => setAddonsModalTab('templates')}
+            onOpenBackups={() => setShowBackupModal(true)}
+          />
+        )}
+      </Suspense>
             ) : (
               <ThesisEditor
                 projectId={thesis.id}
@@ -1514,6 +1542,35 @@ export function App() {
             onRestoreSnapshot={handleRestoreSnapshot}
             onDeleteSnapshot={handleDeleteSnapshot}
             onClose={() => setShowSnapshots(false)}
+          />
+        )}
+
+        {/* Local Auto-Backup Restore Modal */}
+        {showBackupModal && (
+          <BackupModal
+            currentDocument={thesis}
+            onRestoreDocument={(restored) => {
+              setThesis(restored);
+              const firstCh = restored.chapters[0];
+              if (firstCh) {
+                setActiveChapterId(firstCh.id);
+                editorHandleRef.current?.replaceChapterHtml(firstCh.content);
+              }
+              setSaveState({ status: 'saved', label: `Backup dipulihkan: ${restored.metadata.title}` });
+            }}
+            onClose={() => setShowBackupModal(false)}
+          />
+        )}
+        {/* Interactive In-App Tutorial / Walkthrough Modal */}
+        {showTutorial && (
+          <TutorialModal
+            onClose={() => setShowTutorial(false)}
+            onJumpToTab={(tab) => {
+              setShowRightInspector(true);
+              setInspectorTab(tab);
+            }}
+            onOpenTemplates={() => setAddonsModalTab('templates')}
+            onOpenBackups={() => setShowBackupModal(true)}
           />
         )}
       </Suspense>

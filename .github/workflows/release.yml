@@ -1,0 +1,72 @@
+name: Release — Windows Installer & Portable ZIP
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain (for Tauri NSIS installer)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build MCP servers, bridge bundle & run tests
+        run: |
+          npm run build:mcp
+          npm run build:bridge
+          npm test
+
+      - name: Build Neutralino portable Windows ZIP
+        shell: pwsh
+        run: |
+          npx neu update
+          npm run build:exe
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag -or $tag -eq "main") { $tag = "v$(node -p 'require(\"./package.json\").version')" }
+          $stage = "release/win-portable"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "release/AntiSlopDocs/AntiSlopDocs-win_x64.exe" "$stage/AntiSlopDocs.exe"
+          Copy-Item "release/AntiSlopDocs/resources.neu" "$stage/resources.neu"
+          @"
+AntiSlop Docs ($tag) — Versi Portable Windows x64
+=================================================
+PENTING: Ekstrak SEMUA isi file ZIP ini ke satu folder terlebih dahulu sebelum menjalankan AntiSlopDocs.exe!
+File 'AntiSlopDocs.exe' dan 'resources.neu' HARUS berada di folder yang sama.
+"@ | Set-Content -Encoding UTF8 "$stage/BACA-DULU.txt"
+          Compress-Archive -Force -Path "$stage/*" -DestinationPath "release/AntiSlopDocs-$tag-win-x64-portable.zip"
+
+      - name: Build Tauri Windows NSIS single-file installer (.exe)
+        run: npm run build:tauri
+
+      - name: Collect release artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
+          Copy-Item "release/AntiSlopDocs-*-win-x64-portable.zip" "artifacts/" -ErrorAction SilentlyContinue
+          Copy-Item "src-tauri/target/release/bundle/nsis/*-setup.exe" "artifacts/" -ErrorAction SilentlyContinue
+          Get-ChildItem "artifacts" | Format-Table Name, Length
+
+      - name: Publish assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

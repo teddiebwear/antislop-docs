@@ -14,17 +14,23 @@ import {
   UserSearch,
   FileDown,
   CloudUpload,
+  Highlighter,
+  FileSearch,
 } from 'lucide-react';
 import type { ReferenceItem } from '../types/thesis';
 import { parseBibTeXMultiple } from '../utils/citations';
+import { computeTextSimilarity } from '../utils/similarity';
 import {
   addDocumentToMendeleyApi,
   exportMendeleyBibtexApi,
+  getMendeleyAnnotationsApi,
+  getMendeleyDocumentTextApi,
   getMendeleyStatusApi,
   getScholarAuthorApi,
   listMendeleyDocumentsApi,
   listMendeleyFoldersApi,
   logoutMendeleyApi,
+  MendeleyAnnotationItem,
   MendeleyCatalogItem,
   MendeleyDocumentSummary,
   MendeleyFolderItem,
@@ -44,12 +50,22 @@ interface McpCitationPanelProps {
   mode: 'scholar' | 'mendeley';
   onAddReference: (ref: ReferenceItem) => void;
   onAddReferencesBatch: (refs: ReferenceItem[]) => void;
+  activeChapterPlainText?: string;
+  onInsertTextIntoEditor?: (text: string) => void;
+  autoSearchRequest?: {
+    query: string;
+    target: 'scholar' | 'mendeley';
+    nonce: number;
+  } | null;
 }
 
 export const McpCitationPanel: React.FC<McpCitationPanelProps> = ({
   mode,
   onAddReference,
   onAddReferencesBatch,
+  activeChapterPlainText = '',
+  onInsertTextIntoEditor,
+  autoSearchRequest,
 }) => {
   // --- Google Scholar state ---
   const [scholarSubTab, setScholarSubTab] = useState<'papers' | 'author'>('papers');
@@ -92,6 +108,91 @@ export const McpCitationPanel: React.FC<McpCitationPanelProps> = ({
   const [catalogResults, setCatalogResults] = useState<MendeleyCatalogItem[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [savingToMendeleyKey, setSavingToMendeleyKey] = useState<string | null>(null);
+
+  // Mendeley PDF Annotations & PDF Similarity per document
+  const [annotationsByDoc, setAnnotationsByDoc] = useState<
+    Record<string, { loading: boolean; items: MendeleyAnnotationItem[]; error?: string }>
+  >({});
+  const [pdfSimByDoc, setPdfSimByDoc] = useState<
+    Record<string, { loading: boolean; pct?: number; phrase?: string; error?: string }>
+  >({});
+  const handledAutoSearchNonceRef = React.useRef<number>(0);
+
+  // Auto-trigger search when invoked from Claim Radar ("Cari Sumber")
+  useEffect(() => {
+    if (!autoSearchRequest || autoSearchRequest.nonce === handledAutoSearchNonceRef.current) return;
+    if (autoSearchRequest.target !== mode) return;
+    handledAutoSearchNonceRef.current = autoSearchRequest.nonce;
+
+    if (mode === 'scholar') {
+      setScholarSubTab('papers');
+      setScholarQuery(autoSearchRequest.query);
+      setScholarLoading(true);
+      setScholarError('');
+      void searchGoogleScholarApi({ query: autoSearchRequest.query, numResults: 5 })
+        .then((res) => {
+          setScholarResults(res);
+          if (res.length === 0) setScholarError('Tidak ditemukan artikel untuk klaim tersebut.');
+        })
+        .catch((err) => setScholarError(err instanceof Error ? err.message : String(err)))
+        .finally(() => setScholarLoading(false));
+    } else if (mode === 'mendeley') {
+      setMendeleyTab('library');
+      setLibraryQuery(autoSearchRequest.query);
+      if (mendeleyStatus?.configured) {
+        setLibraryLoading(true);
+        void searchMendeleyLibraryApi({ query: autoSearchRequest.query, limit: 20 })
+          .then(setLibraryDocs)
+          .catch((err) => setMendeleyError(err instanceof Error ? err.message : String(err)))
+          .finally(() => setLibraryLoading(false));
+      }
+    }
+  }, [autoSearchRequest, mode, mendeleyStatus?.configured]);
+
+  const handleLoadAnnotations = async (docId: string) => {
+    setAnnotationsByDoc((p) => ({ ...p, [docId]: { loading: true, items: [] } }));
+    try {
+      const items = await getMendeleyAnnotationsApi(docId, 30);
+      setAnnotationsByDoc((p) => ({ ...p, [docId]: { loading: false, items } }));
+    } catch (err) {
+      setAnnotationsByDoc((p) => ({
+        ...p,
+        [docId]: {
+          loading: false,
+          items: [],
+          error: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    }
+  };
+
+  const handleCheckPdfSimilarity = async (docId: string) => {
+    setPdfSimByDoc((p) => ({ ...p, [docId]: { loading: true } }));
+    try {
+      const res = await getMendeleyDocumentTextApi(docId);
+      if (!res.fileAvailable || !res.text) {
+        setPdfSimByDoc((p) => ({
+          ...p,
+          [docId]: { loading: false, error: 'PDF tidak memiliki lapisan teks.' },
+        }));
+        return;
+      }
+      const sim = computeTextSimilarity(activeChapterPlainText, res.text);
+      setPdfSimByDoc((p) => ({
+        ...p,
+        [docId]: {
+          loading: false,
+          pct: sim.similarityPct,
+          phrase: sim.sharedPhrases[0],
+        },
+      }));
+    } catch (err) {
+      setPdfSimByDoc((p) => ({
+        ...p,
+        [docId]: { loading: false, error: err instanceof Error ? err.message : String(err) },
+      }));
+    }
+  };
 
   const loadMendeleyStatus = useCallback(async () => {
     setMendeleyChecking(true);
@@ -849,10 +950,90 @@ export const McpCitationPanel: React.FC<McpCitationPanelProps> = ({
                           {doc.year ? ` (${doc.year})` : ''}
                           {doc.source ? ` · ${doc.source}` : ''}
                         </div>
-                        {doc.has_pdf && (
-                          <span className="inline-block text-[9px] font-mono px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
-                            PDF terlampir
-                          </span>
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          {doc.has_pdf && (
+                            <span className="inline-block text-[9px] font-mono px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                              PDF
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleLoadAnnotations(doc.id)}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white border border-stone-200 hover:bg-amber-50 text-[9px] font-medium text-stone-700 cursor-pointer"
+                          >
+                            <Highlighter className="w-2.5 h-2.5 text-amber-600" />
+                            Highlight/Catatan
+                          </button>
+                          {doc.has_pdf && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCheckPdfSimilarity(doc.id)}
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white border border-stone-200 hover:bg-sky-50 text-[9px] font-medium text-stone-700 cursor-pointer"
+                            >
+                              <FileSearch className="w-2.5 h-2.5 text-sky-600" />
+                              Cek Kemiripan PDF
+                            </button>
+                          )}
+                        </div>
+
+                        {pdfSimByDoc[doc.id] && (
+                          <div className="text-[9px] px-2 py-1 rounded bg-sky-50 border border-sky-200 text-sky-900">
+                            {pdfSimByDoc[doc.id].loading ? (
+                              'Mengekstrak teks PDF & menghitung kemiripan…'
+                            ) : pdfSimByDoc[doc.id].error ? (
+                              pdfSimByDoc[doc.id].error
+                            ) : (
+                              <>
+                                Kemiripan dengan bab aktif:{' '}
+                                <strong>{pdfSimByDoc[doc.id].pct}%</strong>
+                                {pdfSimByDoc[doc.id].phrase && (
+                                  <div className="truncate opacity-80">
+                                    “{pdfSimByDoc[doc.id].phrase}”
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        )}
+
+                        {annotationsByDoc[doc.id] && (
+                          <div className="rounded bg-amber-50/70 border border-amber-200 p-1.5 space-y-1 text-[9px]">
+                            {annotationsByDoc[doc.id].loading ? (
+                              <span className="text-stone-500">Memuat highlight & catatan…</span>
+                            ) : annotationsByDoc[doc.id].error ? (
+                              <span className="text-red-700">{annotationsByDoc[doc.id].error}</span>
+                            ) : annotationsByDoc[doc.id].items.length === 0 ? (
+                              <span className="text-stone-500">
+                                Tidak ada highlight/catatan pada dokumen ini.
+                              </span>
+                            ) : (
+                              annotationsByDoc[doc.id].items.slice(0, 5).map((ann, aIdx) => (
+                                <div
+                                  key={ann.id ?? aIdx}
+                                  className="bg-white rounded p-1 border border-amber-200/70 space-y-0.5"
+                                >
+                                  <div className="flex items-center justify-between text-stone-500">
+                                    <span className="uppercase font-semibold">{ann.type}</span>
+                                    {ann.pages.length > 0 && (
+                                      <span className="font-mono">hlm. {ann.pages.join(', ')}</span>
+                                    )}
+                                  </div>
+                                  {ann.text && (
+                                    <p className="text-stone-800 leading-snug">{ann.text}</p>
+                                  )}
+                                  {ann.text && onInsertTextIntoEditor && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onInsertTextIntoEditor(`"${ann.text}" `)}
+                                      className="text-sky-700 hover:underline font-semibold cursor-pointer"
+                                    >
+                                      + Sisipkan ke Editor
+                                    </button>
+                                  )}
+                                </div>
+                              ))
+                            )}
+                          </div>
                         )}
                       </div>
                     );

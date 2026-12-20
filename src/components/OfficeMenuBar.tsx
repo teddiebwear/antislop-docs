@@ -45,6 +45,7 @@ import {
   Moon,
   Sun,
   HardDrive,
+  HelpCircle,
 } from 'lucide-react';
 import { EditorHandle } from './ThesisEditor';
 
@@ -73,6 +74,7 @@ interface OfficeMenuBarProps {
   onImportJson: (file: File) => void;
   onQuickSaveSnapshot: () => void;
   onRunLocalAutoBackup: () => void;
+  onOpenBackupManager: () => void;
   onExportDocx: () => void;
   onExportMarkdown: () => void;
   onExportPlainText: () => void;
@@ -90,6 +92,7 @@ interface OfficeMenuBarProps {
   onOpenFormatTab: () => void;
   onOpenAuditTab: () => void;
   onOpenHumanizerTab: () => void;
+  onOpenTutorial: () => void;
   onOpenAlignment: () => void;
   onOpenSnapshots: () => void;
   editorHandleRef: React.MutableRefObject<EditorHandle | null>;
@@ -109,6 +112,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
   onImportJson,
   onQuickSaveSnapshot,
   onRunLocalAutoBackup,
+  onOpenBackupManager,
   onExportDocx,
   onExportMarkdown,
   onExportPlainText,
@@ -126,6 +130,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
   onOpenFormatTab,
   onOpenAuditTab,
   onOpenHumanizerTab,
+  onOpenTutorial,
   onOpenAlignment,
   onOpenSnapshots,
   editorHandleRef,
@@ -156,6 +161,9 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'h') {
         e.preventDefault();
         onOpenHumanizerTab();
+      } else if (e.key === 'F1') {
+        e.preventDefault();
+        onOpenTutorial();
       }
     };
     window.addEventListener('mousedown', onPointerDown);
@@ -164,7 +172,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [onQuickSaveSnapshot, onOpenHumanizerTab]);
+  }, [onQuickSaveSnapshot, onOpenHumanizerTab, onOpenTutorial]);
 
   const menus: Array<{ id: string; label: string; items: MenuItem[] }> = [
     {
@@ -209,6 +217,11 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
           label: 'Simpan Backup Lokal (~/.antislop-backups)',
           icon: HardDrive,
           onClick: onRunLocalAutoBackup,
+        },
+        {
+          label: 'Kelola & Pulihkan Backup Lokal…',
+          icon: RotateCcw,
+          onClick: onOpenBackupManager,
         },
         {
           label: 'Unduh Backup (.json)',
@@ -470,6 +483,13 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
           icon: GitCompare,
           onClick: onOpenSnapshots,
         },
+        { type: 'divider' },
+        {
+          label: 'Panduan & Tutorial Penggunaan…',
+          shortcut: 'F1',
+          icon: HelpCircle,
+          onClick: onOpenTutorial,
+        },
       ],
     },
   ];
@@ -588,8 +608,17 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
         })}
       </div>
 
-      {/* Right: Dark Mode Toggle + Material 3 Primary Pill "+ Add File" */}
+      {/* Right: Panduan + AI Humanizer + Dark Mode + Material 3 Primary Pill "+ Add File" */}
       <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onOpenTutorial}
+          title="Buka Panduan & Tutorial Interaktif (F1)"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white hover:bg-[#E8EEF6] border border-[#DDE3EA] text-[#444746] text-[11px] font-medium transition-colors cursor-pointer"
+        >
+          <HelpCircle className="w-3.5 h-3.5 text-[#0B57D0]" />
+          Panduan
+        </button>
         <button
           type="button"
           onClick={onOpenHumanizerTab}

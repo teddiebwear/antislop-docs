@@ -319,6 +319,111 @@ export async function requestAiRewrite(params: {
   }
 }
 
+export async function requestAiRewriteStream(
+  params: {
+    text: string;
+    mode: HumanizeMode;
+    settings: AiRewriterSettings;
+    documentType?: string;
+    instruction?: string;
+  },
+  onDelta: (delta: string) => void
+): Promise<AiRewriteResponse> {
+  const payload = JSON.stringify({
+    text: params.text,
+    mode: params.mode,
+    provider: params.settings.provider,
+    model: params.settings.model,
+    baseUrl: params.settings.baseUrl,
+    apiKey: params.settings.apiKey,
+    documentType: params.documentType,
+    instruction: params.instruction,
+  });
+
+  let response: Response | null = null;
+  for (const url of ['/api/mcp/ai/rewrite-stream', `${STANDALONE_BRIDGE_BASE}/api/mcp/ai/rewrite-stream`]) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+      });
+      const ct = res.headers.get('content-type') ?? '';
+      if (!ct.includes('text/event-stream')) continue;
+      response = res;
+      break;
+    } catch {
+      // try next
+    }
+  }
+
+  // Fallback to non-streaming call (including browser fallback) when SSE bridge is unavailable
+  if (!response || !response.body) {
+    const res = await requestAiRewrite(params);
+    onDelta(res.rewrittenText);
+    return res;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let currentEvent = 'message';
+  let finalResult: AiRewriteResponse | null = null;
+  let streamError: string | null = null;
+  let accumulated = '';
+
+  const processBlock = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const l of lines) {
+      if (l.startsWith('event:')) eventName = l.slice(6).trim();
+      else if (l.startsWith('data:')) dataLines.push(l.slice(5).trim());
+    }
+    const rawData = dataLines.join('\n');
+    if (!rawData) return;
+    currentEvent = eventName;
+    try {
+      const parsed = JSON.parse(rawData) as Record<string, unknown>;
+      if (currentEvent === 'chunk' && typeof parsed.delta === 'string') {
+        accumulated += parsed.delta;
+        onDelta(parsed.delta);
+      } else if (currentEvent === 'done') {
+        finalResult = parsed as unknown as AiRewriteResponse;
+      } else if (currentEvent === 'error' && typeof parsed.error === 'string') {
+        streamError = parsed.error;
+      }
+    } catch {
+      // ignore malformed chunk
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const blocks = buffer.split('\n\n');
+    buffer = blocks.pop() ?? '';
+    for (const block of blocks) {
+      if (block.trim()) processBlock(block);
+    }
+  }
+  if (buffer.trim()) processBlock(buffer);
+
+  if (streamError) {
+    throw new Error(streamError);
+  }
+  if (finalResult) {
+    return finalResult;
+  }
+  return {
+    rewrittenText: accumulated.trim(),
+    provider: params.settings.provider,
+    model: params.settings.model,
+    durationMs: 0,
+  };
+}
+
 export async function probeAiProvider(
   settings: Pick<AiRewriterSettings, 'provider' | 'baseUrl' | 'apiKey'>
 ): Promise<AiProbeResponse> {

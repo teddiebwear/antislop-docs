@@ -231,6 +231,39 @@ export async function exportMendeleyBibtexApi(params: {
   return data.bibtex ?? '';
 }
 
+export interface MendeleyAnnotationItem {
+  id: string | null;
+  type: string | null;
+  text: string | null;
+  pages: number[];
+  created: string | null;
+}
+
+export async function getMendeleyAnnotationsApi(
+  documentId: string,
+  limit = 50
+): Promise<MendeleyAnnotationItem[]> {
+  const data = await mcpFetch<{ annotations: MendeleyAnnotationItem[] }>('/mendeley/annotations', {
+    method: 'POST',
+    body: { documentId, limit },
+  });
+  return data.annotations ?? [];
+}
+
+export async function getMendeleyDocumentTextApi(
+  documentId: string,
+  pageStart?: number,
+  pageEnd?: number
+): Promise<{ fileAvailable: boolean; pageCount: number; text: string }> {
+  return mcpFetch<{ fileAvailable: boolean; pageCount: number; text: string }>(
+    '/mendeley/document-text',
+    {
+      method: 'POST',
+      body: { documentId, pageStart, pageEnd },
+    }
+  );
+}
+
 export async function addDocumentToMendeleyApi(payload: {
   title: string;
   type?: string;

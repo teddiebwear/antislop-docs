@@ -226,6 +226,28 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [showToolsCard, setShowToolsCard] = useState(false);
   const [newDictWord, setNewDictWord] = useState('');
   const [similarityCompareText, setSimilarityCompareText] = useState('');
+  const [claimSearchReq, setClaimSearchReq] = useState<{
+    query: string;
+    target: 'scholar' | 'mendeley';
+    nonce: number;
+  } | null>(null);
+
+  const handleFindSourceForClaim = (diag: DiagnosticItem, target: 'scholar' | 'mendeley') => {
+    const context = extractSurroundingContext(activeChapterPlainText, diag.start, diag.end, 90);
+    // Extract a clean, concise academic search phrase (~8 words)
+    const cleaned = context
+      .replace(/\[@[^\]]+\]|\[\[(?:ref|embed):[^\]]+\]\]/g, '')
+      .replace(/[^\w\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(' ')
+      .slice(0, 8)
+      .join(' ');
+    const query = cleaned || diag.matchedText;
+    setRefMode(target);
+    onChangeTab('references');
+    setClaimSearchReq({ query, target, nonce: Date.now() });
+  };
 
   const crossChapterMatches = useMemo(
     () => (showToolsCard ? computeCrossChapterSimilarity(chapters) : []),
@@ -1039,6 +1061,31 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       </button>
                     )}
 
+                    {/* Claim Radar: 1-click search supporting citation in Scholar / Mendeley */}
+                    {diag.category === 'claim' && enabledAddons.includes('citations') && (
+                      <div
+                        className="mt-2 grid grid-cols-2 gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleFindSourceForClaim(diag, 'scholar')}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[10px] font-semibold cursor-pointer"
+                        >
+                          <SearchCheck className="w-3 h-3" />
+                          Cari di Scholar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleFindSourceForClaim(diag, 'mendeley')}
+                          className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 text-[10px] font-semibold cursor-pointer"
+                        >
+                          <BookOpen className="w-3 h-3" />
+                          Cari di Mendeley
+                        </button>
+                      </div>
+                    )}
+
                     {/* Per-diagnostic AI Paraphrase / Humanizer */}
                     {(diag.category === 'slop' ||
                       diag.category === 'style' ||
@@ -1263,6 +1310,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               mode={refMode}
               onAddReference={onAddReference}
               onAddReferencesBatch={onAddReferencesBatch}
+              activeChapterPlainText={activeChapterPlainText}
+              onInsertTextIntoEditor={onInsertAiText}
+              autoSearchRequest={claimSearchReq}
             />
           )}
 

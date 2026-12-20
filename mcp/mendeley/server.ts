@@ -995,6 +995,8 @@ async function main(): Promise<void> {
 }
 
 const isDirectRun =
+  typeof import.meta !== 'undefined' &&
+  typeof import.meta.url === 'string' &&
   process.argv[1] !== undefined &&
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 

@@ -313,6 +313,175 @@ export async function rewriteTextWithAi(req: AiRewriteRequest): Promise<AiRewrit
   };
 }
 
+/**
+ * Streams rewritten text token-by-token from Gemini, OpenAI-compatible, or Ollama.
+ */
+export async function streamRewriteTextWithAi(
+  req: AiRewriteRequest,
+  onDelta: (chunk: string) => void
+): Promise<AiRewriteResult> {
+  const text = req.text.trim();
+  if (!text) {
+    throw new Error('Teks yang akan diparafrase tidak boleh kosong.');
+  }
+
+  const t0 = performance.now();
+  const { systemPrompt, userPrompt } = buildRewritePrompts({ ...req, text });
+  let full = '';
+  let usedModel = req.model?.trim() || DEFAULT_MODELS[req.provider];
+
+  const consumeLines = async (
+    body: ReadableStream<Uint8Array>,
+    handleLine: (line: string) => void
+  ) => {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.trim()) handleLine(line.trim());
+      }
+    }
+    if (buffer.trim()) handleLine(buffer.trim());
+  };
+
+  if (req.provider === 'gemini') {
+    const apiKey = resolveApiKey('gemini', req.apiKey);
+    if (!apiKey) {
+      throw new Error('Gemini API Key belum diisi.');
+    }
+    const baseUrl = (req.baseUrl?.trim() || DEFAULT_BASE_URLS.gemini).replace(/\/+$/, '');
+    const url = `${baseUrl}/models/${encodeURIComponent(usedModel)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: { temperature: 0.65 },
+      }),
+      signal: AbortSignal.timeout(90_000),
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Gemini stream error (${res.status}): ${(await res.text()).slice(0, 250)}`);
+    }
+    await consumeLines(res.body, (line) => {
+      if (!line.startsWith('data:')) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(jsonStr) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const delta =
+          parsed.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+        if (delta) {
+          full += delta;
+          onDelta(delta);
+        }
+      } catch {
+        // ignore partial JSON
+      }
+    });
+  } else if (req.provider === 'openai') {
+    const baseUrl = (req.baseUrl?.trim() || DEFAULT_BASE_URLS.openai).replace(/\/+$/, '');
+    const apiKey = resolveApiKey('openai', req.apiKey);
+    const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(baseUrl);
+    if (!apiKey && !isLocal) {
+      throw new Error('API Key untuk provider OpenAI-compatible belum diisi.');
+    }
+    const endpoint = baseUrl.endsWith('/chat/completions')
+      ? baseUrl
+      : `${baseUrl}/chat/completions`;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: usedModel,
+        temperature: 0.65,
+        stream: true,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+      signal: AbortSignal.timeout(90_000),
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`OpenAI stream error (${res.status}): ${(await res.text()).slice(0, 250)}`);
+    }
+    await consumeLines(res.body, (line) => {
+      if (!line.startsWith('data:')) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(jsonStr) as {
+          choices?: Array<{ delta?: { content?: string } }>;
+        };
+        const delta = parsed.choices?.[0]?.delta?.content ?? '';
+        if (delta) {
+          full += delta;
+          onDelta(delta);
+        }
+      } catch {
+        // ignore partial JSON
+      }
+    });
+  } else if (req.provider === 'ollama') {
+    const baseUrl = (req.baseUrl?.trim() || DEFAULT_BASE_URLS.ollama).replace(/\/+$/, '');
+    const res = await fetch(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: usedModel,
+        stream: true,
+        options: { temperature: 0.65 },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Ollama stream error (${res.status}): ${(await res.text()).slice(0, 250)}`);
+    }
+    await consumeLines(res.body, (line) => {
+      try {
+        const parsed = JSON.parse(line) as { message?: { content?: string } };
+        const delta = parsed.message?.content ?? '';
+        if (delta) {
+          full += delta;
+          onDelta(delta);
+        }
+      } catch {
+        // ignore partial NDJSON
+      }
+    });
+  } else {
+    throw new Error(`Provider AI tidak dikenal: ${String(req.provider)}`);
+  }
+
+  const cleaned = cleanRewrittenOutput(full, text);
+  if (!cleaned) {
+    throw new Error('Model tidak menghasilkan teks.');
+  }
+  return {
+    rewrittenText: cleaned,
+    provider: req.provider,
+    model: usedModel,
+    durationMs: Math.round(performance.now() - t0),
+  };
+}
+
 export async function probeProviderModels(params: {
   provider: AiProvider;
   baseUrl?: string;

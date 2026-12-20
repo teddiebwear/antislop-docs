@@ -1,6 +1,6 @@
 [package]
 name = "antislop-docs"
-version = "0.5.0"
+version = "0.6.0"
 description = "AntiSlop Docs — Pemeriksa, Perbaikan Otomatis Non-Destruktif & Editor Semua Dokumen"
 authors = ["AntiSlop Docs"]
 edition = "2021"

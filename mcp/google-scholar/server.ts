@@ -151,6 +151,8 @@ async function main(): Promise<void> {
 
 // Run when executed directly as an entrypoint
 const isMain =
+  typeof import.meta !== 'undefined' &&
+  typeof import.meta.url === 'string' &&
   process.argv[1] !== undefined &&
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 

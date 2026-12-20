@@ -10,16 +10,20 @@ struct BridgeProcess(Mutex<Option<Child>>);
 
 fn locate_bridge_script() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("dist-mcp").join("bridge").join("server.js"));
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join("dist-mcp").join("bridge").join("server.js"));
-        }
-    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("resources").join("bridge.cjs"));
+            candidates.push(dir.join("bridge.cjs"));
             candidates.push(dir.join("dist-mcp").join("bridge").join("server.js"));
-            candidates.push(dir.join("resources").join("dist-mcp").join("bridge").join("server.js"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("src-tauri").join("resources").join("bridge.cjs"));
+        candidates.push(cwd.join("dist-mcp").join("bridge-bundle.cjs"));
+        candidates.push(cwd.join("dist-mcp").join("bridge").join("server.js"));
+        if let Some(parent) = cwd.parent() {
+            candidates.push(parent.join("dist-mcp").join("bridge-bundle.cjs"));
+            candidates.push(parent.join("dist-mcp").join("bridge").join("server.js"));
         }
     }
     candidates.into_iter().find(|p| p.exists())

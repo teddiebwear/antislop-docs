@@ -13,6 +13,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { computeWordDiff } from '../utils/diff';
+import { analyzeChapterText } from '../engine/analyzer';
 import {
   AiProvider,
   AiRewriterSettings,
@@ -22,7 +23,7 @@ import {
   OPENAI_COMPAT_PRESETS,
   probeAiProvider,
   PROVIDER_DEFAULTS,
-  requestAiRewrite,
+  requestAiRewriteStream,
   saveSecureAiConfig,
 } from '../utils/aiRewriterClient';
 
@@ -115,16 +116,20 @@ export const HumanizerPanel: React.FC<HumanizerPanelProps> = ({
         },
       };
       try {
-        const res = await requestAiRewrite({
-          text: quickRequest.selection.text,
-          mode: quickRequest.mode,
-          settings,
-          documentType: documentTypeLabel,
-        });
         setSourceSnapshot(snap);
+        setRewrittenText('');
+        setPreviewMode('diff');
+        const res = await requestAiRewriteStream(
+          {
+            text: quickRequest.selection.text,
+            mode: quickRequest.mode,
+            settings,
+            documentType: documentTypeLabel,
+          },
+          (delta) => setRewrittenText((prev) => prev + delta)
+        );
         setRewrittenText(res.rewrittenText);
         setMetaInfo(`${res.provider} · ${res.model} · ${(res.durationMs / 1000).toFixed(1)}d`);
-        setPreviewMode('diff');
       } catch (err) {
         setRewriteError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -174,6 +179,23 @@ export const HumanizerPanel: React.FC<HumanizerPanelProps> = ({
     if (!sourceSnapshot || !rewrittenText) return [];
     return computeWordDiff(sourceSnapshot.originalText, rewrittenText);
   }, [sourceSnapshot, rewrittenText]);
+
+  const beforeAfterScores = useMemo(() => {
+    if (!sourceSnapshot || !rewrittenText || rewriting) return null;
+    const before = analyzeChapterText({
+      chapterId: 'humanizer-before',
+      documentType: 'skripsi',
+      plainText: sourceSnapshot.originalText,
+      references: [],
+    }).metrics;
+    const after = analyzeChapterText({
+      chapterId: 'humanizer-after',
+      documentType: 'skripsi',
+      plainText: rewrittenText,
+      references: [],
+    }).metrics;
+    return { before, after };
+  }, [sourceSnapshot, rewrittenText, rewriting]);
 
   const handleProviderChange = (provider: AiProvider) => {
     const defaults = PROVIDER_DEFAULTS[provider];
@@ -235,17 +257,21 @@ export const HumanizerPanel: React.FC<HumanizerPanelProps> = ({
     };
 
     try {
-      const res = await requestAiRewrite({
-        text: textToRewrite,
-        mode,
-        settings,
-        documentType: documentTypeLabel,
-        instruction: extraInstruction.trim() || undefined,
-      });
       setSourceSnapshot(snap);
+      setRewrittenText('');
+      setPreviewMode('diff');
+      const res = await requestAiRewriteStream(
+        {
+          text: textToRewrite,
+          mode,
+          settings,
+          documentType: documentTypeLabel,
+          instruction: extraInstruction.trim() || undefined,
+        },
+        (delta) => setRewrittenText((prev) => prev + delta)
+      );
       setRewrittenText(res.rewrittenText);
       setMetaInfo(`${res.provider} · ${res.model} · ${(res.durationMs / 1000).toFixed(1)}d`);
-      setPreviewMode('diff');
     } catch (err) {
       setRewriteError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -589,6 +615,51 @@ export const HumanizerPanel: React.FC<HumanizerPanelProps> = ({
           </div>
 
           {metaInfo && <div className="text-[9px] font-mono text-stone-400">{metaInfo}</div>}
+
+          {/* Live Before vs After Naturalness / Burstiness / Readability Delta */}
+          {beforeAfterScores && (
+            <div className="grid grid-cols-3 gap-1 text-[9px] font-mono">
+              {[
+                {
+                  label: 'Kealamian',
+                  b: beforeAfterScores.before.naturalnessScore,
+                  a: beforeAfterScores.after.naturalnessScore,
+                },
+                {
+                  label: 'Burstiness',
+                  b: beforeAfterScores.before.burstinessScore,
+                  a: beforeAfterScores.after.burstinessScore,
+                },
+                {
+                  label: 'Keterbacaan',
+                  b: beforeAfterScores.before.readabilityScore,
+                  a: beforeAfterScores.after.readabilityScore,
+                },
+              ].map((m) => {
+                const delta = m.a - m.b;
+                return (
+                  <div
+                    key={m.label}
+                    className="rounded-md bg-stone-50 border border-stone-200 px-1.5 py-1 text-center"
+                  >
+                    <div className="text-[8px] uppercase text-stone-500">{m.label}</div>
+                    <div className="font-bold text-stone-800">
+                      {m.b} → {m.a}
+                      {delta !== 0 && (
+                        <span
+                          className={
+                            delta > 0 ? ' text-emerald-700 ml-0.5' : ' text-amber-700 ml-0.5'
+                          }
+                        >
+                          ({delta > 0 ? `+${delta}` : delta})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {previewMode === 'diff' ? (
             <div className="rounded-lg bg-stone-50 border border-stone-200 p-2.5 text-[11px] leading-relaxed max-h-60 overflow-y-auto whitespace-pre-wrap">

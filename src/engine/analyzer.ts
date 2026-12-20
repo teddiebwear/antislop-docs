@@ -14,6 +14,7 @@ import {
   INDONESIAN_STOPWORDS,
 } from './rules';
 import { DOCUMENT_TYPE_REGISTRY } from './detector';
+import { checkWordSpelling } from './spellchecker';
 
 export interface AnalyzePayload {
   chapterId: string;
@@ -337,6 +338,42 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
       start: dupMatch.index,
       end: dupMatch.index + dupMatch[0].length,
     });
+  }
+
+  // 6b. Offline ID/EN Academic Spellchecker (catches arbitrary typos like "penelitan", "dikembnagkan", "recieve")
+  const earlyCustomDictSet = new Set(
+    (payload.customDictionary ?? []).map((w) => w.trim().toLowerCase()).filter(Boolean)
+  );
+  const existingLinterRanges = diagnostics
+    .filter((d) => d.category === 'linter' || d.category === 'citation')
+    .map((d) => [d.start, d.end] as const);
+
+  // Strip citation/figure bracket ranges from spellcheck
+  const tokenRe = /\b[A-Za-z]{3,}\b/g;
+  let tokMatch: RegExpExecArray | null;
+  while ((tokMatch = tokenRe.exec(plainText)) !== null) {
+    const start = tokMatch.index;
+    const end = start + tokMatch[0].length;
+    // Skip words inside [@Key] or [[ref:...]] or already flagged by EYD rules
+    const beforeChar = start > 0 ? plainText[start - 1] : '';
+    if (beforeChar === '@' || beforeChar === ':') continue;
+    if (existingLinterRanges.some(([s, e]) => start < e && end > s)) continue;
+
+    const spellHit = checkWordSpelling(tokMatch[0], earlyCustomDictSet);
+    if (spellHit) {
+      diagnostics.push({
+        id: `d-${++diagCounter}`,
+        category: 'linter',
+        severity: 'warning',
+        ruleId: 'eyd-spell-typo',
+        title: 'Kemungkinan Typo / Salah Eja',
+        message: `Kata "${spellHit.word}" kemungkinan salah ketik. Saran perbaikan: "${spellHit.suggestion}".`,
+        matchedText: spellHit.word,
+        suggestion: spellHit.suggestion,
+        start,
+        end,
+      });
+    }
   }
 
   // 7. Compute Metrics (Word Count, Burstiness, Lexical Diversity, Naturalness)

@@ -30,6 +30,7 @@ import {
   parseBibTeXMultiple,
 } from '../src/utils/citations.ts';
 import { analyzeChapterText } from '../src/engine/analyzer.ts';
+import { checkWordSpelling } from '../src/engine/spellchecker.ts';
 import { computeCrossChapterSimilarity, computeTextSimilarity } from '../src/utils/similarity.ts';
 import {
   applyPatchesToOriginalDocx,
@@ -353,4 +354,28 @@ test('DOCX patcher patches headers, footnotes, and multi-occurrences cleanly', a
   assert.ok(extracted.includes('analisis pertama dan analisis kedua'));
   assert.ok(extracted.includes('Judul analisis resmi'));
   assert.ok(extracted.includes('Catatan analisis kaki'));
+});
+
+test('Offline ID/EN academic spellchecker detects real typos with high precision', () => {
+  assert.equal(checkWordSpelling('penelitan')?.suggestion, 'penelitian');
+  assert.equal(checkWordSpelling('dikembnagkan')?.suggestion, 'dikembangkan');
+  assert.equal(checkWordSpelling('menganlisis')?.suggestion, 'menganalisis');
+  assert.equal(checkWordSpelling('recieve')?.suggestion, 'receive');
+  assert.equal(checkWordSpelling('teh')?.suggestion, 'the');
+
+  // Valid words, acronyms, proper nouns, and custom dictionary entries must not false-positive
+  assert.equal(checkWordSpelling('penelitian'), null);
+  assert.equal(checkWordSpelling('IEEE'), null);
+  assert.equal(checkWordSpelling('Bandung'), null);
+  assert.equal(checkWordSpelling('penelitan', new Set(['penelitan'])), null);
+
+  // Integrated inside analyzeChapterText
+  const res = analyzeChapterText({
+    chapterId: 'ch-spell',
+    documentType: 'skripsi',
+    plainText: 'Hasil penelitan ini telah dikembnagkan untuk menganlisis performa model.',
+    references: [],
+  });
+  const spellDiags = res.diagnostics.filter((d) => d.ruleId === 'eyd-spell-typo');
+  assert.ok(spellDiags.length >= 3);
 });
