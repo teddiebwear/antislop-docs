@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "google-scholar": {
+      "command": "node",
+      "args": [
+        "c:/Users/Digital Alliance/Documents/antislop-docs/dist-mcp/google-scholar/server.js"
+      ]
+    },
+    "mendeley": {
+      "command": "node",
+      "args": [
+        "c:/Users/Digital Alliance/Documents/antislop-docs/dist-mcp/mendeley/server.js"
+      ]
+    }
+  }
+}

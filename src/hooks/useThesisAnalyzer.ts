@@ -10,7 +10,8 @@ export function useThesisAnalyzer(
   references: ReferenceItem[],
   figures: FigureItem[],
   allCitedKeysAcrossDoc: string[],
-  ignoredDiagnostics: string[] = []
+  ignoredDiagnostics: string[] = [],
+  customDictionary: string[] = []
 ) {
   const workerRef = useRef<Worker | null>(null);
   const [result, setResult] = useState<AnalysisResult | null>(null);
@@ -47,6 +48,7 @@ export function useThesisAnalyzer(
         figures,
         allCitedKeysAcrossDoc,
         ignoredDiagnostics,
+        customDictionary,
       };
       workerRef.current?.postMessage(payload);
     }, 150);
@@ -61,6 +63,7 @@ export function useThesisAnalyzer(
     figures,
     allCitedKeysAcrossDoc,
     ignoredDiagnostics,
+    customDictionary,
   ]);
 
   return { result, isAnalyzing };

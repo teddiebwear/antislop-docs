@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
 import { Maximize2, Minimize2, AlertCircle, ScanSearch } from 'lucide-react';
 import {
@@ -34,8 +34,6 @@ import {
 } from './utils/storage';
 import { buildCitationOrder, extractCitedKeysFromHtml } from './utils/citations';
 import { computeNumberedFigures } from './utils/figures';
-import { exportThesisToDocx } from './utils/exportDocx';
-import { importDocxFile } from './utils/importDocx';
 import {
   applyPatchesToOriginalDocx,
   base64ToArrayBuffer,
@@ -43,6 +41,8 @@ import {
 } from './utils/docxPatcher';
 import { buildAlignmentReport } from './utils/alignment';
 import { htmlToPlainText } from './utils/diff';
+import { loadCustomDictionary, saveCustomDictionary } from './utils/customDictionary';
+import { saveLocalBackupFile } from './utils/backup';
 import { analyzeChapterText, getDiagnosticSignature } from './engine/analyzer';
 import {
   detectDocumentFormat,
@@ -58,13 +58,31 @@ import {
   InspectorTab,
 } from './components/InspectorPanel';
 import { PrintPreviewView } from './components/PrintPreviewView';
-import { AlignmentModal } from './components/AlignmentModal';
-import { SnapshotModal } from './components/SnapshotModal';
 import { PomodoroWidget } from './components/PomodoroWidget';
 import { ConfirmDialogState, ConfirmModal } from './components/ConfirmModal';
-import { AddonTemplateModal } from './components/AddonTemplateModal';
 import { OfficeMenuBar } from './components/OfficeMenuBar';
-import { OriginalDocxPreview } from './components/OriginalDocxPreview';
+import type { EditorSelectionSnapshot } from './components/HumanizerPanel';
+import {
+  AiRewriterSettings,
+  HumanizeMode,
+  loadAiSettings,
+  plainTextToParagraphsHtml,
+  saveAiSettings,
+} from './utils/aiRewriterClient';
+
+// Code-split heavy modals and docx-preview so initial startup stays lightweight
+const AlignmentModal = lazy(() =>
+  import('./components/AlignmentModal').then((m) => ({ default: m.AlignmentModal }))
+);
+const SnapshotModal = lazy(() =>
+  import('./components/SnapshotModal').then((m) => ({ default: m.SnapshotModal }))
+);
+const AddonTemplateModal = lazy(() =>
+  import('./components/AddonTemplateModal').then((m) => ({ default: m.AddonTemplateModal }))
+);
+const OriginalDocxPreview = lazy(() =>
+  import('./components/OriginalDocxPreview').then((m) => ({ default: m.OriginalDocxPreview }))
+);
 
 function countWordsFromHtml(html: string): number {
   const text = html.replace(/<[^>]+>/g, ' ').trim();
@@ -86,6 +104,21 @@ export function App() {
 
   const [snapshots, setSnapshots] = useState<ThesisSnapshot[]>([]);
   const [activePlainText, setActivePlainText] = useState<string>('');
+  const [editorSelection, setEditorSelection] = useState<EditorSelectionSnapshot | null>(null);
+  const [aiSettings, setAiSettings] = useState<AiRewriterSettings>(() => loadAiSettings());
+  const [quickHumanizeRequest, setQuickHumanizeRequest] = useState<{
+    mode: HumanizeMode;
+    selection: EditorSelectionSnapshot;
+    nonce: number;
+  } | null>(null);
+  const [customDictionary, setCustomDictionary] = useState<string[]>(() => loadCustomDictionary());
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('antislop_dark_mode_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [activeDiagnosticId, setActiveDiagnosticId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('audit');
   const [enabledCategories, setEnabledCategories] = useState<Record<string, boolean>>({
@@ -231,8 +264,29 @@ export function App() {
     thesis.references,
     thesis.figures,
     allCitedKeysAcrossDoc,
-    ignoredDiagnostics
+    ignoredDiagnostics,
+    customDictionary
   );
+
+  // Sync Dark Mode class on <html>
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark-theme', darkMode);
+    try {
+      localStorage.setItem('antislop_dark_mode_v1', String(darkMode));
+    } catch {
+      // ignore
+    }
+  }, [darkMode]);
+
+  // Periodic automatic local folder backup every 5 minutes (silent if bridge isn't running)
+  const latestThesisRef = useRef(thesis);
+  latestThesisRef.current = thesis;
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      void saveLocalBackupFile(latestThesisRef.current);
+    }, 5 * 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Whole-document audit summary across all chapters
   const docAuditSummary: ChapterAuditSummary[] = useMemo(() => {
@@ -246,6 +300,7 @@ export function App() {
         figures: thesis.figures,
         allCitedKeysAcrossDoc,
         ignoredDiagnostics,
+        customDictionary,
       });
       return {
         chapterId: ch.id,
@@ -261,6 +316,7 @@ export function App() {
     thesis.figures,
     allCitedKeysAcrossDoc,
     ignoredDiagnostics,
+    customDictionary,
   ]);
 
   const handleChangeContent = useCallback(
@@ -325,6 +381,99 @@ export function App() {
     },
     [isOriginalPreviewMode]
   );
+
+  const handleUpdateAiSettings = useCallback((next: AiRewriterSettings) => {
+    setAiSettings(next);
+    saveAiSettings(next);
+  }, []);
+
+  const handleQueueCustomDocxPatch = useCallback((originalText: string, rewrittenText: string) => {
+    const patch: PendingDocxPatch = {
+      id: `patch-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ruleId: 'ai-humanizer',
+      title: 'AI Humanizer / Parafrase',
+      matchedText: originalText,
+      suggestion: rewrittenText,
+    };
+    setThesis((prev) => ({
+      ...prev,
+      pendingPatches: [...(prev.pendingPatches ?? []), patch],
+    }));
+    setSaveState({ status: 'saved', label: 'Parafrase AI diantrekan ke patch DOCX' });
+  }, []);
+
+  const handleApplyAiToSelection = useCallback(
+    (rewrittenText: string, range: { from: number; to: number }) => {
+      const ok = editorHandleRef.current?.replaceSelection(rewrittenText, range);
+      if (ok) {
+        setEditorSelection(null);
+        setSaveState({ status: 'saved', label: 'Teks terpilih diperbarui dengan AI Humanizer' });
+      }
+    },
+    []
+  );
+
+  const handleApplyAiToChapter = useCallback((rewrittenText: string) => {
+    const html = plainTextToParagraphsHtml(rewrittenText);
+    editorHandleRef.current?.replaceChapterHtml(html);
+    setSaveState({ status: 'saved', label: 'Seluruh bab diperbarui dengan AI Humanizer' });
+  }, []);
+
+  const handleApplyAiDiagnosticRewrite = useCallback(
+    (diag: DiagnosticItem, originalSlice: string, rewrittenText: string) => {
+      if (isOriginalPreviewMode) {
+        handleQueueCustomDocxPatch(originalSlice, rewrittenText);
+        return;
+      }
+      const ok = editorHandleRef.current?.replaceTextRange(diag.start, diag.end, rewrittenText);
+      if (ok) {
+        setActiveDiagnosticId(null);
+        setSaveState({ status: 'saved', label: `Parafrase AI diterapkan (${diag.title})` });
+      }
+    },
+    [isOriginalPreviewMode, handleQueueCustomDocxPatch]
+  );
+
+  const handleInsertAiText = useCallback((rewrittenText: string) => {
+    editorHandleRef.current?.insertRawText(rewrittenText);
+    setSaveState({ status: 'saved', label: 'Hasil parafrase AI disisipkan' });
+  }, []);
+
+  const handleQuickHumanizeSelection = useCallback(
+    (mode: HumanizeMode, selection: EditorSelectionSnapshot) => {
+      setEditorSelection(selection);
+      setShowRightInspector(true);
+      setInspectorTab('humanizer');
+      setQuickHumanizeRequest({ mode, selection, nonce: Date.now() });
+    },
+    []
+  );
+
+  const handleAddCustomWord = useCallback((word: string) => {
+    setCustomDictionary((prev) => saveCustomDictionary([...prev, word]));
+    setSaveState({ status: 'saved', label: `"${word}" ditambahkan ke Kamus Kustom` });
+  }, []);
+
+  const handleRemoveCustomWord = useCallback((word: string) => {
+    setCustomDictionary((prev) =>
+      saveCustomDictionary(prev.filter((w) => w.toLowerCase() !== word.toLowerCase()))
+    );
+  }, []);
+
+  const handleRunLocalAutoBackup = useCallback(async () => {
+    const res = await saveLocalBackupFile(thesis);
+    if (res?.saved) {
+      setSaveState({
+        status: 'saved',
+        label: `Backup tersimpan: ${res.fileName}`,
+      });
+    } else {
+      setSaveState({
+        status: 'error',
+        label: 'Bridge lokal tidak aktif — gunakan Unduh Backup (.json)',
+      });
+    }
+  }, [thesis]);
 
   const handleApplyAllFixes = useCallback(
     (diags: DiagnosticItem[]) => {
@@ -627,11 +776,12 @@ export function App() {
     [thesis.chapters, activeChapterId]
   );
 
-  // Open / Add File (.docx, .txt, .md) as a brand-new document with Auto-Detect
+  // Open / Add File (.docx, .pdf, .txt, .md) as a brand-new document with Auto-Detect
   const handleOpenFileAsNewDoc = useCallback(async (file: File) => {
     try {
+      const { importDocxFile } = await import('./utils/importDocx');
       const imported = await importDocxFile(file);
-      const cleanTitle = file.name.replace(/\.(docx|txt|md)$/i, '').trim() || 'DOKUMEN IMPOR';
+      const cleanTitle = file.name.replace(/\.(docx|pdf|txt|md)$/i, '').trim() || 'DOKUMEN IMPOR';
       const firstChapter: Chapter = {
         id: `sec-${Date.now().toString(36)}`,
         title: cleanTitle.toUpperCase(),
@@ -689,14 +839,15 @@ export function App() {
     }
   }, []);
 
-  // Import DOCX / TXT / MD into active section with automatic format detection
+  // Import DOCX / PDF / TXT / MD into active section with automatic format detection
   const handleImportDocx = useCallback(
     async (file: File) => {
       try {
+        const { importDocxFile } = await import('./utils/importDocx');
         const imported = await importDocxFile(file);
         const tempChapter: Chapter = {
           id: 'imp-preview',
-          title: file.name.replace(/\.(docx|txt|md)$/i, ''),
+          title: file.name.replace(/\.(docx|pdf|txt|md)$/i, ''),
           kind: 'chapter',
           targetWords: 500,
           content: imported.html,
@@ -932,6 +1083,7 @@ export function App() {
   const handleExportDocx = async () => {
     setIsExporting(true);
     try {
+      const { exportThesisToDocx } = await import('./utils/exportDocx');
       await exportThesisToDocx(thesis);
     } finally {
       setIsExporting(false);
@@ -1020,6 +1172,7 @@ export function App() {
         {!zenMode && (
           <OfficeMenuBar
             zenMode={zenMode}
+            darkMode={darkMode}
             showLeftSidebar={showLeftSidebar}
             showRightInspector={showRightInspector}
             fixableCount={fixableDiagnostics.length}
@@ -1030,6 +1183,7 @@ export function App() {
             onImportFileToActive={handleImportDocx}
             onImportJson={handleImportJson}
             onQuickSaveSnapshot={handleQuickSaveSnapshot}
+            onRunLocalAutoBackup={() => void handleRunLocalAutoBackup()}
             onExportDocx={handleExportDocx}
             onExportMarkdown={handleExportMarkdown}
             onExportPlainText={handleExportPlainText}
@@ -1038,6 +1192,7 @@ export function App() {
             onResetDemo={handleResetDemo}
             onFixAll={() => handleApplyAllFixes(fixableDiagnostics)}
             onToggleZen={() => setZenMode((z) => !z)}
+            onToggleDarkMode={() => setDarkMode((d) => !d)}
             onToggleLeftSidebar={() => setShowLeftSidebar((v) => !v)}
             onToggleRightInspector={() => setShowRightInspector((v) => !v)}
             onAddChapter={handleAddChapter}
@@ -1056,6 +1211,10 @@ export function App() {
             onOpenAuditTab={() => {
               setShowRightInspector(true);
               setInspectorTab('audit');
+            }}
+            onOpenHumanizerTab={() => {
+              setShowRightInspector(true);
+              setInspectorTab('humanizer');
             }}
             onOpenAlignment={() => setShowAlignment(true)}
             onOpenSnapshots={() => setShowSnapshots(true)}
@@ -1212,22 +1371,30 @@ export function App() {
           {/* Main Workspace: Faithful Original .docx Preview OR TipTap Editor */}
           <div className="flex-1 min-h-0">
             {isOriginalPreviewMode && thesis.originalDocxBase64 ? (
-              <OriginalDocxPreview
-                originalDocxBase64={thesis.originalDocxBase64}
-                fileName={thesis.originalFileName || `${thesis.metadata.title}.docx`}
-                pendingPatches={pendingPatches}
-                freeEditMode={viewMode === 'free_edit'}
-                wordCount={analysis?.metrics.wordCount ?? totalWords}
-                diagnosticCount={analysis?.diagnostics.length ?? 0}
-                isApplying={isApplyingPatches}
-                onToggleFreeEdit={() =>
-                  setViewMode((m) => (m === 'free_edit' ? 'original' : 'free_edit'))
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center h-full text-xs text-stone-500">
+                    Memuat pratinjau DOCX…
+                  </div>
                 }
-                onManualEditsChange={handleManualDocxEdits}
-                onApplyAndDownloadOriginal={handleApplyAndDownloadOriginalDocx}
-                onClearPendingPatches={handleClearPendingPatches}
-                onDropDocumentFile={handleOpenFileAsNewDoc}
-              />
+              >
+                <OriginalDocxPreview
+                  originalDocxBase64={thesis.originalDocxBase64}
+                  fileName={thesis.originalFileName || `${thesis.metadata.title}.docx`}
+                  pendingPatches={pendingPatches}
+                  freeEditMode={viewMode === 'free_edit'}
+                  wordCount={analysis?.metrics.wordCount ?? totalWords}
+                  diagnosticCount={analysis?.diagnostics.length ?? 0}
+                  isApplying={isApplyingPatches}
+                  onToggleFreeEdit={() =>
+                    setViewMode((m) => (m === 'free_edit' ? 'original' : 'free_edit'))
+                  }
+                  onManualEditsChange={handleManualDocxEdits}
+                  onApplyAndDownloadOriginal={handleApplyAndDownloadOriginalDocx}
+                  onClearPendingPatches={handleClearPendingPatches}
+                  onDropDocumentFile={handleOpenFileAsNewDoc}
+                />
+              </Suspense>
             ) : (
               <ThesisEditor
                 projectId={thesis.id}
@@ -1245,6 +1412,8 @@ export function App() {
                 onSelectDiagnostic={handleSelectDiagnosticFromEditor}
                 onOpenCitationPicker={() => setInspectorTab('references')}
                 onOpenFigurePicker={() => setInspectorTab('media')}
+                onSelectionChange={setEditorSelection}
+                onQuickHumanizeSelection={handleQuickHumanizeSelection}
                 onDropDocumentFile={handleOpenFileAsNewDoc}
                 editorHandleRef={editorHandleRef}
               />
@@ -1296,43 +1465,58 @@ export function App() {
             onUpdateFigure={handleUpdateFigure}
             onDeleteFigure={handleDeleteFigure}
             onUpdateMetadata={handleUpdateMetadata}
+            aiSettings={aiSettings}
+            onUpdateAiSettings={handleUpdateAiSettings}
+            editorSelection={editorSelection}
+            activeChapterPlainText={activePlainText}
+            onApplyAiToSelection={handleApplyAiToSelection}
+            onApplyAiToChapter={handleApplyAiToChapter}
+            onApplyAiDiagnosticRewrite={handleApplyAiDiagnosticRewrite}
+            onQueueCustomDocxPatch={handleQueueCustomDocxPatch}
+            onInsertAiText={handleInsertAiText}
+            quickHumanizeRequest={quickHumanizeRequest}
+            customDictionary={customDictionary}
+            onAddCustomWord={handleAddCustomWord}
+            onRemoveCustomWord={handleRemoveCustomWord}
           />
         )}
         </div>
       </div>
 
       {/* Add-on & Template Gallery Modal */}
-      {addonsModalTab && (
-        <AddonTemplateModal
-          initialTab={addonsModalTab}
-          enabledAddons={enabledAddons}
-          onToggleAddon={handleToggleAddon}
-          onCreateFromTemplate={handleCreateFromTemplate}
-          onApplyTemplateToCurrent={handleApplyTemplateToCurrent}
-          onClose={() => setAddonsModalTab(null)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {addonsModalTab && (
+          <AddonTemplateModal
+            initialTab={addonsModalTab}
+            enabledAddons={enabledAddons}
+            onToggleAddon={handleToggleAddon}
+            onCreateFromTemplate={handleCreateFromTemplate}
+            onApplyTemplateToCurrent={handleApplyTemplateToCurrent}
+            onClose={() => setAddonsModalTab(null)}
+          />
+        )}
 
-      {/* Alignment Matrix Modal */}
-      {showAlignment && (
-        <AlignmentModal
-          report={alignmentReport}
-          onClose={() => setShowAlignment(false)}
-          onJumpToChapter={(chId) => setActiveChapterId(chId)}
-        />
-      )}
+        {/* Alignment Matrix Modal */}
+        {showAlignment && (
+          <AlignmentModal
+            report={alignmentReport}
+            onClose={() => setShowAlignment(false)}
+            onJumpToChapter={(chId) => setActiveChapterId(chId)}
+          />
+        )}
 
-      {/* Snapshot & Diff Modal */}
-      {showSnapshots && (
-        <SnapshotModal
-          snapshots={snapshots}
-          currentChapter={activeChapter}
-          onSaveSnapshot={handleSaveSnapshot}
-          onRestoreSnapshot={handleRestoreSnapshot}
-          onDeleteSnapshot={handleDeleteSnapshot}
-          onClose={() => setShowSnapshots(false)}
-        />
-      )}
+        {/* Snapshot & Diff Modal */}
+        {showSnapshots && (
+          <SnapshotModal
+            snapshots={snapshots}
+            currentChapter={activeChapter}
+            onSaveSnapshot={handleSaveSnapshot}
+            onRestoreSnapshot={handleRestoreSnapshot}
+            onDeleteSnapshot={handleDeleteSnapshot}
+            onClose={() => setShowSnapshots(false)}
+          />
+        )}
+      </Suspense>
 
       {/* Reusable Confirmation Modal */}
       {confirmDialog && (

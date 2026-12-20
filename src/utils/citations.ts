@@ -5,18 +5,51 @@ export function formatReferenceEntry(
   style: CitationStyle,
   index?: number
 ): string {
+  const cleanDoi = ref.doi ? ref.doi.replace(/^https?:\/\/doi\.org\//i, '') : '';
+
   if (style === 'IEEE') {
     const num = index !== undefined ? `[${index + 1}] ` : '';
     const vol = ref.volume ? `, vol. ${ref.volume}` : '';
     const pages = ref.pages ? `, pp. ${ref.pages}` : '';
-    const doi = ref.doi ? `, doi: ${ref.doi}` : '';
+    const doi = cleanDoi ? `, doi: ${cleanDoi}` : '';
     return `${num}${ref.authors}, "${ref.title}," ${ref.source}${vol}${pages}, ${ref.year}${doi}.`;
+  }
+
+  if (style === 'Vancouver') {
+    const num = index !== undefined ? `${index + 1}. ` : '';
+    const vancAuthors = ref.authors
+      .replace(/,\s*&\s*/g, ', ')
+      .replace(/\./g, '')
+      .replace(/,/g, '');
+    const volPages = ref.volume
+      ? ref.pages
+        ? `;${ref.volume}:${ref.pages}`
+        : `;${ref.volume}`
+      : ref.pages
+        ? `:${ref.pages}`
+        : '';
+    const doi = cleanDoi ? ` doi:${cleanDoi}` : '';
+    return `${num}${vancAuthors}. ${ref.title}. ${ref.source}. ${ref.year}${volPages}.${doi}`;
+  }
+
+  if (style === 'Harvard') {
+    const vol = ref.volume ? `, ${ref.volume}` : '';
+    const pages = ref.pages ? `, pp. ${ref.pages}` : '';
+    const doi = cleanDoi ? ` Available at: https://doi.org/${cleanDoi}.` : '';
+    return `${ref.authors} (${ref.year}) '${ref.title}', ${ref.source}${vol}${pages}.${doi}`;
+  }
+
+  if (style === 'Chicago') {
+    const vol = ref.volume ? ` ${ref.volume}` : '';
+    const pages = ref.pages ? `: ${ref.pages}` : '';
+    const doi = cleanDoi ? ` https://doi.org/${cleanDoi}.` : '';
+    return `${ref.authors}. ${ref.year}. "${ref.title}." ${ref.source}${vol}${pages}.${doi}`;
   }
 
   // Default: APA 7th Edition
   const vol = ref.volume ? `, ${ref.volume}` : '';
   const pages = ref.pages ? `, ${ref.pages}` : '';
-  const doi = ref.doi ? ` https://doi.org/${ref.doi.replace(/^https?:\/\/doi\.org\//i, '')}` : '';
+  const doi = cleanDoi ? ` https://doi.org/${cleanDoi}` : '';
   return `${ref.authors} (${ref.year}). ${ref.title}. ${ref.source}${vol}${pages}.${doi}`;
 }
 
@@ -48,18 +81,19 @@ export function buildCitationOrder(chapters: Chapter[]): string[] {
 }
 
 /**
- * Orders bibliography entries properly for APA (alphabetical) or IEEE (first-appearance order).
+ * Orders bibliography entries properly for author-date styles (APA/Harvard/Chicago: alphabetical)
+ * or numbered styles (IEEE/Vancouver: first-appearance order).
  */
 export function orderReferencesForStyle(
   references: ReferenceItem[],
   style: CitationStyle,
   citedOrder?: string[]
 ): ReferenceItem[] {
-  if (style === 'APA') {
+  if (style === 'APA' || style === 'Harvard' || style === 'Chicago') {
     return [...references].sort((a, b) => a.authors.localeCompare(b.authors));
   }
 
-  // IEEE: order by first appearance in text, then append uncited refs in original order
+  // IEEE / Vancouver: order by first appearance in text, then append uncited refs in original order
   if (!citedOrder || citedOrder.length === 0) {
     return [...references];
   }
@@ -78,16 +112,24 @@ export function formatInlineCitation(
   style: CitationStyle,
   citedOrder?: string[]
 ): string {
-  const orderedRefs =
-    style === 'IEEE' ? orderReferencesForStyle(references, 'IEEE', citedOrder) : references;
+  const isNumbered = style === 'IEEE' || style === 'Vancouver';
+  const orderedRefs = isNumbered
+    ? orderReferencesForStyle(references, style, citedOrder)
+    : references;
   const idx = orderedRefs.findIndex((r) => r.key === key);
   if (idx === -1) return `[@${key}?]`;
   const ref = orderedRefs[idx];
   if (style === 'IEEE') {
     return `[${idx + 1}]`;
   }
+  if (style === 'Vancouver') {
+    return `(${idx + 1})`;
+  }
   const firstAuthor = ref.authors.split(',')[0].trim();
   const hasMultiple = ref.authors.includes('&') || ref.authors.split(',').length > 2;
+  if (style === 'Chicago') {
+    return hasMultiple ? `(${firstAuthor} et al. ${ref.year})` : `(${firstAuthor} ${ref.year})`;
+  }
   return hasMultiple ? `(${firstAuthor} et al., ${ref.year})` : `(${firstAuthor}, ${ref.year})`;
 }
 
@@ -97,8 +139,10 @@ export function resolveCitationsInText(
   style: CitationStyle,
   citedOrder?: string[]
 ): string {
-  const orderedRefs =
-    style === 'IEEE' ? orderReferencesForStyle(references, 'IEEE', citedOrder) : references;
+  const isNumbered = style === 'IEEE' || style === 'Vancouver';
+  const orderedRefs = isNumbered
+    ? orderReferencesForStyle(references, style, citedOrder)
+    : references;
 
   return text.replace(
     /\[@([A-Za-z0-9_-]+(?:\s*;\s*@[A-Za-z0-9_-]+)*)\]/g,
@@ -107,18 +151,23 @@ export function resolveCitationsInText(
         .split(';')
         .map((s) => s.trim().replace(/^@/, ''))
         .filter(Boolean);
-      if (style === 'IEEE') {
+      if (isNumbered) {
         const nums = keys.map((k) => {
           const idx = orderedRefs.findIndex((r) => r.key === k);
           return idx === -1 ? `?${k}` : `${idx + 1}`;
         });
-        return `[${nums.join(', ')}]`;
+        return style === 'Vancouver' ? `(${nums.join(', ')})` : `[${nums.join(', ')}]`;
       }
       const parts = keys.map((k) => {
         const ref = references.find((r) => r.key === k);
         if (!ref) return `${k}?`;
         const firstAuthor = ref.authors.split(',')[0].trim();
         const hasMultiple = ref.authors.includes('&') || ref.authors.split(',').length > 2;
+        if (style === 'Chicago') {
+          return hasMultiple
+            ? `${firstAuthor} et al. ${ref.year}`
+            : `${firstAuthor} ${ref.year}`;
+        }
         return hasMultiple
           ? `${firstAuthor} et al., ${ref.year}`
           : `${firstAuthor}, ${ref.year}`;
@@ -260,4 +309,46 @@ export function parseBibTeXMultiple(bibtex: string): ReferenceItem[] {
 export function parseBibTeX(bibtex: string): ReferenceItem | null {
   const all = parseBibTeXMultiple(bibtex);
   return all.length > 0 ? all[0] : null;
+}
+
+/**
+ * Exports all references to standard BibTeX (.bib) format.
+ */
+export function exportReferencesToBibTeX(references: ReferenceItem[]): string {
+  return references
+    .map((ref) => {
+      const bibType =
+        ref.type === 'book'
+          ? 'book'
+          : ref.type === 'conference'
+            ? 'inproceedings'
+            : ref.type === 'thesis'
+              ? 'mastersthesis'
+              : ref.type === 'website'
+                ? 'misc'
+                : 'article';
+      const venueField =
+        bibType === 'book'
+          ? 'publisher'
+          : bibType === 'inproceedings'
+            ? 'booktitle'
+            : bibType === 'misc'
+              ? 'howpublished'
+              : 'journal';
+      const lines = [
+        `@${bibType}{${ref.key},`,
+        `  author = {${ref.authors}},`,
+        `  title = {${ref.title}},`,
+        `  ${venueField} = {${ref.source}},`,
+        `  year = {${ref.year}},`,
+      ];
+      if (ref.volume) lines.push(`  volume = {${ref.volume}},`);
+      if (ref.pages) lines.push(`  pages = {${ref.pages}},`);
+      if (ref.doi) lines.push(`  doi = {${ref.doi}},`);
+      // Remove trailing comma on last field
+      lines[lines.length - 1] = lines[lines.length - 1].replace(/,$/, '');
+      lines.push('}');
+      return lines.join('\n');
+    })
+    .join('\n\n');
 }

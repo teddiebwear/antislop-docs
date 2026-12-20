@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "google-scholar": {
+      "command": "node",
+      "args": [
+        "./dist-mcp/google-scholar/server.js"
+      ]
+    },
+    "mendeley": {
+      "command": "node",
+      "args": [
+        "./dist-mcp/mendeley/server.js"
+      ],
+      "env": {
+        "MENDELEY_CLIENT_ID": "",
+        "MENDELEY_CLIENT_SECRET": "",
+        "MENDELEY_REFRESH_TOKEN": ""
+      }
+    }
+  }
+}

@@ -21,7 +21,13 @@ import {
   LayoutList,
   ScanSearch,
   Sparkle,
+  Bot,
+  RefreshCw,
+  Download,
+  BookA,
+  FileSearch,
 } from 'lucide-react';
+import { saveAs } from 'file-saver';
 import {
   AddonId,
   AnalysisResult,
@@ -37,15 +43,29 @@ import {
 } from '../types/thesis';
 import { DOCUMENT_TYPE_REGISTRY } from '../engine/detector';
 import {
+  exportReferencesToBibTeX,
   formatReferenceEntry,
   orderReferencesForStyle,
   parseBibTeXMultiple,
 } from '../utils/citations';
+import { computeCrossChapterSimilarity, computeTextSimilarity } from '../utils/similarity';
 import { fetchReferenceByDoi, verifyReferenceOnline } from '../utils/crossref';
+import { McpCitationPanel } from './McpCitationPanel';
+import {
+  EditorSelectionSnapshot,
+  HumanizerPanel,
+} from './HumanizerPanel';
+import {
+  AiRewriterSettings,
+  extractSurroundingContext,
+  HumanizeMode,
+  requestAiRewrite,
+} from '../utils/aiRewriterClient';
+import { computeWordDiff } from '../utils/diff';
 import { computeNumberedFigures } from '../utils/figures';
 import { CAMPUS_PRESETS } from '../data/defaultThesis';
 
-export type InspectorTab = 'audit' | 'references' | 'media' | 'format';
+export type InspectorTab = 'audit' | 'humanizer' | 'references' | 'media' | 'format';
 
 export interface ChapterAuditSummary {
   chapterId: string;
@@ -93,6 +113,25 @@ interface InspectorPanelProps {
   onUpdateFigure: (id: string, patch: Partial<FigureItem>) => void;
   onDeleteFigure: (id: string) => void;
   onUpdateMetadata: (patch: Partial<ThesisMetadata>) => void;
+  // AI Humanizer props
+  aiSettings: AiRewriterSettings;
+  onUpdateAiSettings: (next: AiRewriterSettings) => void;
+  editorSelection: EditorSelectionSnapshot | null;
+  activeChapterPlainText: string;
+  onApplyAiToSelection: (rewrittenText: string, range: { from: number; to: number }) => void;
+  onApplyAiToChapter: (rewrittenText: string) => void;
+  onApplyAiDiagnosticRewrite: (diag: DiagnosticItem, originalSlice: string, rewrittenText: string) => void;
+  onQueueCustomDocxPatch: (originalText: string, rewrittenText: string) => void;
+  onInsertAiText: (rewrittenText: string) => void;
+  quickHumanizeRequest?: {
+    mode: HumanizeMode;
+    selection: EditorSelectionSnapshot;
+    nonce: number;
+  } | null;
+  // Custom dictionary props
+  customDictionary: string[];
+  onAddCustomWord: (word: string) => void;
+  onRemoveCustomWord: (word: string) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -134,9 +173,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onUpdateFigure,
   onDeleteFigure,
   onUpdateMetadata,
+  aiSettings,
+  onUpdateAiSettings,
+  editorSelection,
+  activeChapterPlainText,
+  onApplyAiToSelection,
+  onApplyAiToChapter,
+  onApplyAiDiagnosticRewrite,
+  onQueueCustomDocxPatch,
+  onInsertAiText,
+  quickHumanizeRequest,
+  customDictionary,
+  onAddCustomWord,
+  onRemoveCustomWord,
 }) => {
   // Reference form states
-  const [refMode, setRefMode] = useState<'doi' | 'manual' | 'bibtex'>('doi');
+  const [refMode, setRefMode] = useState<'doi' | 'scholar' | 'mendeley' | 'bibtex' | 'manual'>('doi');
   const [doiInput, setDoiInput] = useState('');
   const [doiLoading, setDoiLoading] = useState(false);
   const [doiMessage, setDoiMessage] = useState('');
@@ -171,6 +223,90 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [editFigCsv, setEditFigCsv] = useState('');
 
   const [showDocOverview, setShowDocOverview] = useState(false);
+  const [showToolsCard, setShowToolsCard] = useState(false);
+  const [newDictWord, setNewDictWord] = useState('');
+  const [similarityCompareText, setSimilarityCompareText] = useState('');
+
+  const crossChapterMatches = useMemo(
+    () => (showToolsCard ? computeCrossChapterSimilarity(chapters) : []),
+    [showToolsCard, chapters]
+  );
+
+  const externalSimilarity = useMemo(() => {
+    if (!similarityCompareText.trim() || !activeChapterPlainText.trim()) return null;
+    return computeTextSimilarity(activeChapterPlainText, similarityCompareText);
+  }, [activeChapterPlainText, similarityCompareText]);
+
+  const handleExportBibtexFile = () => {
+    if (references.length === 0) return;
+    const bib = exportReferencesToBibTeX(references);
+    const blob = new Blob([bib], { type: 'application/x-bibtex;charset=utf-8' });
+    const safeTitle = (metadata.title || 'referensi').replace(/[^a-zA-Z0-9-_]+/g, '_');
+    saveAs(blob, `${safeTitle}.bib`);
+  };
+
+  // Per-diagnostic inline AI paraphrase state
+  const [diagAiLoadingId, setDiagAiLoadingId] = useState<string | null>(null);
+  const [diagAiDrafts, setDiagAiDrafts] = useState<
+    Record<string, { original: string; rewritten: string; error?: string }>
+  >({});
+
+  const handleParaphraseDiagnostic = async (diag: DiagnosticItem) => {
+    const exactSlice =
+      diag.start >= 0 &&
+      diag.end > diag.start &&
+      diag.end <= activeChapterPlainText.length
+        ? activeChapterPlainText.slice(diag.start, diag.end)
+        : diag.matchedText;
+
+    setDiagAiLoadingId(diag.id);
+    setDiagAiDrafts((prev) => ({
+      ...prev,
+      [diag.id]: { original: exactSlice, rewritten: '', error: undefined },
+    }));
+
+    try {
+      const mode =
+        diag.category === 'slop'
+          ? 'anti_slop'
+          : diag.ruleId === 'style-long-sentence'
+            ? 'concise'
+            : diag.category === 'style'
+              ? 'vary_flow'
+              : 'formal';
+      const surrounding = extractSurroundingContext(
+        activeChapterPlainText,
+        diag.start,
+        diag.end
+      );
+      const res = await requestAiRewrite({
+        text: exactSlice,
+        mode,
+        settings: aiSettings,
+        documentType: DOCUMENT_TYPE_REGISTRY[metadata.documentType].label,
+        diagnosticContext: {
+          title: diag.title,
+          message: diag.message,
+          surroundingContext: surrounding,
+        },
+      });
+      setDiagAiDrafts((prev) => ({
+        ...prev,
+        [diag.id]: { original: exactSlice, rewritten: res.rewrittenText },
+      }));
+    } catch (err) {
+      setDiagAiDrafts((prev) => ({
+        ...prev,
+        [diag.id]: {
+          original: exactSlice,
+          rewritten: '',
+          error: err instanceof Error ? err.message : String(err),
+        },
+      }));
+    } finally {
+      setDiagAiLoadingId(null);
+    }
+  };
 
   const metrics = analysis?.metrics;
   const numberedFigures = useMemo(
@@ -192,6 +328,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   const tabs = [
     { id: 'audit' as const, label: 'Periksa', icon: Sparkles, show: true },
+    { id: 'humanizer' as const, label: 'AI', icon: Bot, show: true },
     {
       id: 'references' as const,
       label: 'Sitasi',
@@ -616,6 +753,151 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           </div>
 
+          {/* Readability & Fog Index Strip */}
+          <div className="bg-white rounded-xl border border-stone-200/90 px-2.5 py-2 flex items-center justify-between gap-2 text-[10px]">
+            <div>
+              <span className="font-semibold text-stone-700">Keterbacaan:</span>{' '}
+              <span className="font-mono font-bold text-[#0B57D0]">
+                {metrics?.readabilityScore ?? 65}
+              </span>{' '}
+              <span className="text-stone-500">({metrics?.readabilityLabel ?? 'Akademik Ideal'})</span>
+            </div>
+            <div className="font-mono text-stone-500 shrink-0">
+              Fog {metrics?.fogIndex ?? 10}
+              {(metrics?.longParagraphCount ?? 0) > 0 && (
+                <span className="ml-1.5 text-amber-700 font-semibold">
+                  · {metrics?.longParagraphCount} prg panjang
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Collapsible Custom Dictionary & Local Similarity Checker */}
+          <div className="bg-white rounded-xl border border-stone-200/90 p-2.5">
+            <button
+              type="button"
+              onClick={() => setShowToolsCard((v) => !v)}
+              className="w-full flex items-center justify-between text-left cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-stone-700">
+                <FileSearch className="w-3.5 h-3.5 text-stone-500" />
+                Kamus Kustom & Cek Kemiripan
+              </span>
+              <span className="text-[10px] font-mono text-stone-500">
+                {customDictionary.length} kata
+              </span>
+            </button>
+
+            {showToolsCard && (
+              <div className="mt-2.5 pt-2.5 border-t border-stone-100 space-y-3">
+                {/* Custom Dictionary */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-semibold text-stone-700 inline-flex items-center gap-1">
+                    <BookA className="w-3 h-3 text-amber-600" />
+                    Kamus Kustom (abaikan kata lintas proyek)
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newDictWord.trim()) return;
+                      onAddCustomWord(newDictWord.trim());
+                      setNewDictWord('');
+                    }}
+                    className="flex gap-1"
+                  >
+                    <input
+                      type="text"
+                      value={newDictWord}
+                      onChange={(e) => setNewDictWord(e.target.value)}
+                      placeholder="Tambah istilah khusus..."
+                      className="flex-1 text-[11px] px-2 py-1 rounded border border-stone-200"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2 py-1 rounded bg-stone-900 text-white text-[10px] font-semibold cursor-pointer"
+                    >
+                      + Tambah
+                    </button>
+                  </form>
+                  {customDictionary.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {customDictionary.map((w) => (
+                        <span
+                          key={w}
+                          className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-700"
+                        >
+                          {w}
+                          <button
+                            type="button"
+                            onClick={() => onRemoveCustomWord(w)}
+                            className="text-stone-400 hover:text-red-600 cursor-pointer"
+                            title="Hapus dari kamus"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Cross-Chapter & External Similarity */}
+                <div className="space-y-1.5 pt-2 border-t border-stone-100">
+                  <div className="text-[10px] font-semibold text-stone-700">
+                    Cek Kemiripan Lokal (5-gram)
+                  </div>
+                  {crossChapterMatches.length === 0 ? (
+                    <div className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
+                      Tidak ada duplikasi antar bab (≥5%).
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {crossChapterMatches.slice(0, 3).map((m, i) => (
+                        <div
+                          key={i}
+                          className="text-[10px] bg-amber-50 border border-amber-200 rounded p-1.5 text-amber-900"
+                        >
+                          <div className="font-semibold">
+                            {m.sourceLabel} ↔ {m.targetLabel}: {m.similarityPct}%
+                          </div>
+                          <div className="text-[9px] opacity-80 truncate">
+                            “{m.sharedPhrases[0]}”
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <textarea
+                    rows={2}
+                    value={similarityCompareText}
+                    onChange={(e) => setSimilarityCompareText(e.target.value)}
+                    placeholder="Tempel kutipan/teks PDF sumber untuk cek % kemiripan dengan bab aktif..."
+                    className="w-full text-[10px] p-1.5 rounded border border-stone-200"
+                  />
+                  {externalSimilarity && (
+                    <div className="text-[10px] px-2 py-1 rounded bg-stone-100 text-stone-700">
+                      Kemiripan terhadap sumber:{' '}
+                      <strong
+                        className={
+                          externalSimilarity.similarityPct >= 20
+                            ? 'text-red-700'
+                            : 'text-emerald-700'
+                        }
+                      >
+                        {externalSimilarity.similarityPct}%
+                      </strong>
+                      {externalSimilarity.sharedPhrases[0] && (
+                        <div className="text-[9px] text-stone-500 truncate mt-0.5">
+                          Frasa cocok: “{externalSimilarity.sharedPhrases[0]}”
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Add-on Layer Toggles */}
           <div className="bg-white rounded-xl border border-stone-200/90 p-2.5">
             <div className="flex items-center justify-between mb-2">
@@ -705,6 +987,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         {categoryLabel(diag.category)}
                       </span>
                       <div className="flex items-center gap-1">
+                        {diag.category === 'linter' &&
+                          /^[A-Za-z-]+$/.test(diag.matchedText.trim()) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onAddCustomWord(diag.matchedText.trim());
+                              }}
+                              title="Tambahkan kata ini ke Kamus Kustom (lintas proyek)"
+                              className="px-1.5 py-0.5 rounded text-[10px] text-amber-700 hover:bg-amber-50 cursor-pointer"
+                            >
+                              + Kamus
+                            </button>
+                          )}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -742,6 +1038,113 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         Ganti menjadi “{diag.suggestion}”
                       </button>
                     )}
+
+                    {/* Per-diagnostic AI Paraphrase / Humanizer */}
+                    {(diag.category === 'slop' ||
+                      diag.category === 'style' ||
+                      diag.category === 'linter') && (
+                      <div
+                        className="mt-2 space-y-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          disabled={diagAiLoadingId === diag.id}
+                          onClick={() => void handleParaphraseDiagnostic(diag)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#EDF2FA] hover:bg-[#D3E3FD] disabled:opacity-50 text-[#041E49] border border-[#C2D7FC] text-[11px] font-semibold transition-colors cursor-pointer"
+                        >
+                          {diagAiLoadingId === diag.id ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Bot className="w-3 h-3 text-[#0B57D0]" />
+                          )}
+                          {diagAiLoadingId === diag.id
+                            ? 'Memparafrase dengan AI…'
+                            : diagAiDrafts[diag.id]?.rewritten
+                              ? 'Parafrase Ulang (AI)'
+                              : 'Parafrase AI'}
+                        </button>
+
+                        {diagAiDrafts[diag.id]?.error && (
+                          <div className="rounded-lg bg-red-50 border border-red-200 p-2 text-[10px] text-red-800 space-y-1">
+                            <div>{diagAiDrafts[diag.id].error}</div>
+                            <button
+                              type="button"
+                              onClick={() => onChangeTab('humanizer')}
+                              className="underline font-semibold text-red-900 cursor-pointer"
+                            >
+                              Buka Pengaturan AI →
+                            </button>
+                          </div>
+                        )}
+
+                        {diagAiDrafts[diag.id]?.rewritten && (
+                          <div className="rounded-lg bg-[#F7F9FC] border border-[#A8C7FA] p-2 space-y-1.5">
+                            <div className="text-[9px] font-semibold uppercase tracking-wider text-[#0B57D0]">
+                              Pratinjau Before / After (AI)
+                            </div>
+                            <div className="text-[10px] leading-relaxed whitespace-pre-wrap">
+                              {computeWordDiff(
+                                diagAiDrafts[diag.id].original,
+                                diagAiDrafts[diag.id].rewritten
+                              ).map((tok, tIdx) => {
+                                if (tok.type === 'removed') {
+                                  return (
+                                    <span
+                                      key={tIdx}
+                                      className="bg-red-100 text-red-800 line-through px-0.5 rounded-xs mr-1"
+                                    >
+                                      {tok.text}
+                                    </span>
+                                  );
+                                }
+                                if (tok.type === 'added') {
+                                  return (
+                                    <span
+                                      key={tIdx}
+                                      className="bg-emerald-100 text-emerald-900 font-medium px-0.5 rounded-xs mr-1"
+                                    >
+                                      {tok.text}
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <span key={tIdx} className="text-stone-700 mr-1">
+                                    {tok.text}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const draft = diagAiDrafts[diag.id];
+                                  if (!draft?.rewritten) return;
+                                  onApplyAiDiagnosticRewrite(diag, draft.original, draft.rewritten);
+                                  setDiagAiDrafts((prev) => {
+                                    const copy = { ...prev };
+                                    delete copy[diag.id];
+                                    return copy;
+                                  });
+                                }}
+                                className="flex-1 py-1 px-2 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-semibold cursor-pointer"
+                              >
+                                {isOriginalPreviewMode ? 'Antrekan Patch DOCX' : 'Terapkan Parafrase'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleParaphraseDiagnostic(diag)}
+                                title="Coba lagi"
+                                className="p-1 rounded-md border border-stone-200 bg-white hover:bg-stone-100 text-stone-600 cursor-pointer"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -750,25 +1153,55 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </div>
       )}
 
+      {/* TAB 1.5: AI HUMANIZER / REWRITER */}
+      {activeTab === 'humanizer' && (
+        <HumanizerPanel
+          settings={aiSettings}
+          onUpdateSettings={onUpdateAiSettings}
+          documentTypeLabel={DOCUMENT_TYPE_REGISTRY[metadata.documentType].label}
+          selection={editorSelection}
+          activeChapterPlainText={activeChapterPlainText}
+          isOriginalPreviewMode={isOriginalPreviewMode}
+          onApplyToSelection={onApplyAiToSelection}
+          onApplyToChapter={onApplyAiToChapter}
+          onQueueDocxPatch={onQueueCustomDocxPatch}
+          onInsertIntoEditor={onInsertAiText}
+          quickRequest={quickHumanizeRequest}
+        />
+      )}
+
       {/* TAB 2: REFERENCES, DOI AUTO-FILL & ANTI-HALLUCINATION VERIFIER */}
       {activeTab === 'references' && (
         <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-          {/* Style Switcher */}
-          <div className="flex items-center justify-between bg-white p-2.5 rounded-xl border border-stone-200/90">
-            <span className="text-xs font-medium text-stone-700">Gaya Sitasi</span>
-            <div className="flex rounded-lg bg-stone-100 p-0.5">
-              {(['APA', 'IEEE'] as CitationStyle[]).map((st) => (
+          {/* Style Switcher: APA / IEEE / Harvard / Chicago / Vancouver */}
+          <div className="bg-white p-2.5 rounded-xl border border-stone-200/90 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-stone-700">Gaya Sitasi</span>
+              {references.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportBibtexFile}
+                  title="Unduh seluruh Daftar Pustaka sebagai file .bib (BibTeX)"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 hover:bg-stone-200 text-stone-700 text-[10px] font-semibold cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  Ekspor .bib
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-5 gap-0.5 rounded-lg bg-stone-100 p-0.5">
+              {(['APA', 'IEEE', 'Harvard', 'Chicago', 'Vancouver'] as CitationStyle[]).map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => onUpdateMetadata({ citationStyle: st })}
-                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                  className={`py-1 text-[10px] font-semibold rounded-md transition-colors cursor-pointer ${
                     metadata.citationStyle === st
                       ? 'bg-stone-900 text-white'
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  {st}
+                  {st === 'Vancouver' ? 'Vanc.' : st}
                 </button>
               ))}
             </div>
@@ -803,18 +1236,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           )}
 
-          {/* Mode Selector: DOI / Manual / BibTeX */}
-          <div className="grid grid-cols-3 gap-1 bg-stone-200/70 p-1 rounded-lg">
+          {/* Mode Selector: DOI / Scholar / Mendeley / BibTeX / Manual */}
+          <div className="grid grid-cols-5 gap-0.5 bg-stone-200/70 p-1 rounded-lg">
             {[
-              { id: 'doi' as const, label: 'Auto DOI' },
-              { id: 'manual' as const, label: 'Manual' },
+              { id: 'doi' as const, label: 'DOI' },
+              { id: 'scholar' as const, label: 'Scholar' },
+              { id: 'mendeley' as const, label: 'Mendeley' },
               { id: 'bibtex' as const, label: 'BibTeX' },
+              { id: 'manual' as const, label: 'Manual' },
             ].map((m) => (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => setRefMode(m.id)}
-                className={`py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                className={`py-1 rounded-md text-[10px] font-medium cursor-pointer ${
                   refMode === m.id ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600'
                 }`}
               >
@@ -822,6 +1257,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </button>
             ))}
           </div>
+
+          {(refMode === 'scholar' || refMode === 'mendeley') && (
+            <McpCitationPanel
+              mode={refMode}
+              onAddReference={onAddReference}
+              onAddReferencesBatch={onAddReferencesBatch}
+            />
+          )}
 
           {refMode === 'doi' && (
             <form

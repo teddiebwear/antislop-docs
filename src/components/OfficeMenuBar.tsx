@@ -41,6 +41,10 @@ import {
   GitCompare,
   ScanSearch,
   Check,
+  Bot,
+  Moon,
+  Sun,
+  HardDrive,
 } from 'lucide-react';
 import { EditorHandle } from './ThesisEditor';
 
@@ -57,6 +61,7 @@ interface MenuItem {
 
 interface OfficeMenuBarProps {
   zenMode: boolean;
+  darkMode: boolean;
   showLeftSidebar: boolean;
   showRightInspector: boolean;
   fixableCount: number;
@@ -67,6 +72,7 @@ interface OfficeMenuBarProps {
   onImportFileToActive: (file: File) => void;
   onImportJson: (file: File) => void;
   onQuickSaveSnapshot: () => void;
+  onRunLocalAutoBackup: () => void;
   onExportDocx: () => void;
   onExportMarkdown: () => void;
   onExportPlainText: () => void;
@@ -75,6 +81,7 @@ interface OfficeMenuBarProps {
   onResetDemo: () => void;
   onFixAll: () => void;
   onToggleZen: () => void;
+  onToggleDarkMode: () => void;
   onToggleLeftSidebar: () => void;
   onToggleRightInspector: () => void;
   onAddChapter: () => void;
@@ -82,6 +89,7 @@ interface OfficeMenuBarProps {
   onOpenCitationTab: () => void;
   onOpenFormatTab: () => void;
   onOpenAuditTab: () => void;
+  onOpenHumanizerTab: () => void;
   onOpenAlignment: () => void;
   onOpenSnapshots: () => void;
   editorHandleRef: React.MutableRefObject<EditorHandle | null>;
@@ -89,6 +97,7 @@ interface OfficeMenuBarProps {
 
 export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
   zenMode,
+  darkMode,
   showLeftSidebar,
   showRightInspector,
   fixableCount,
@@ -99,6 +108,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
   onImportFileToActive,
   onImportJson,
   onQuickSaveSnapshot,
+  onRunLocalAutoBackup,
   onExportDocx,
   onExportMarkdown,
   onExportPlainText,
@@ -107,6 +117,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
   onResetDemo,
   onFixAll,
   onToggleZen,
+  onToggleDarkMode,
   onToggleLeftSidebar,
   onToggleRightInspector,
   onAddChapter,
@@ -114,6 +125,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
   onOpenCitationTab,
   onOpenFormatTab,
   onOpenAuditTab,
+  onOpenHumanizerTab,
   onOpenAlignment,
   onOpenSnapshots,
   editorHandleRef,
@@ -141,6 +153,9 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         onQuickSaveSnapshot();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        onOpenHumanizerTab();
       }
     };
     window.addEventListener('mousedown', onPointerDown);
@@ -149,7 +164,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [onQuickSaveSnapshot]);
+  }, [onQuickSaveSnapshot, onOpenHumanizerTab]);
 
   const menus: Array<{ id: string; label: string; items: MenuItem[] }> = [
     {
@@ -168,13 +183,13 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
         },
         { type: 'divider' },
         {
-          label: 'Tambah / Buka File (.docx, .txt, .md)…',
+          label: 'Tambah / Buka File (.docx, .pdf, .txt, .md)…',
           shortcut: 'Ctrl+O',
           icon: FolderOpen,
           onClick: () => openFileNewRef.current?.click(),
         },
         {
-          label: 'Impor File ke Bagian Aktif…',
+          label: 'Impor File ke Bagian Aktif (.docx, .pdf, .txt, .md)…',
           icon: FileUp,
           onClick: () => importFileActiveRef.current?.click(),
         },
@@ -189,6 +204,11 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
           shortcut: 'Ctrl+S',
           icon: Save,
           onClick: onQuickSaveSnapshot,
+        },
+        {
+          label: 'Simpan Backup Lokal (~/.antislop-backups)',
+          icon: HardDrive,
+          onClick: onRunLocalAutoBackup,
         },
         {
           label: 'Unduh Backup (.json)',
@@ -287,6 +307,12 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
           icon: Maximize2,
           checked: zenMode,
           onClick: onToggleZen,
+        },
+        {
+          label: 'Mode Gelap (Dark Mode)',
+          icon: darkMode ? Sun : Moon,
+          checked: darkMode,
+          onClick: onToggleDarkMode,
         },
         { type: 'divider' },
         {
@@ -429,6 +455,12 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
           onClick: onOpenAuditTab,
         },
         {
+          label: 'AI Humanizer / Paraphraser',
+          shortcut: 'Ctrl+Shift+H',
+          icon: Bot,
+          onClick: onOpenHumanizerTab,
+        },
+        {
           label: 'Matriks Konsistensi Bab I ↔ V…',
           icon: Layers,
           onClick: onOpenAlignment,
@@ -451,7 +483,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
       <input
         ref={openFileNewRef}
         type="file"
-        accept=".docx,.txt,.md"
+        accept=".docx,.pdf,.txt,.md"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -462,7 +494,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
       <input
         ref={importFileActiveRef}
         type="file"
-        accept=".docx,.txt,.md"
+        accept=".docx,.pdf,.txt,.md"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -556,12 +588,29 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
         })}
       </div>
 
-      {/* Right: Material 3 Primary Pill "+ Add File" */}
+      {/* Right: Dark Mode Toggle + Material 3 Primary Pill "+ Add File" */}
       <div className="flex items-center gap-1.5">
         <button
           type="button"
+          onClick={onOpenHumanizerTab}
+          title="Buka AI Humanizer / Paraphraser (Ctrl+Shift+H)"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EDF2FA] hover:bg-[#D3E3FD] text-[#041E49] text-[11px] font-semibold transition-colors cursor-pointer"
+        >
+          <Bot className="w-3.5 h-3.5 text-[#0B57D0]" />
+          AI Humanizer
+        </button>
+        <button
+          type="button"
+          onClick={onToggleDarkMode}
+          title={darkMode ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
+          className="p-1.5 rounded-full hover:bg-[#E8EEF6] text-[#444746] transition-colors cursor-pointer"
+        >
+          {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5" />}
+        </button>
+        <button
+          type="button"
           onClick={() => openFileNewRef.current?.click()}
-          title="Tambah / Buka file (.docx, .txt, .md) sebagai dokumen baru (Ctrl+O)"
+          title="Tambah / Buka file (.docx, .pdf, .txt, .md) sebagai dokumen baru (Ctrl+O)"
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-[11px] font-semibold shadow-2xs transition-colors cursor-pointer"
         >
           <FolderOpen className="w-3.5 h-3.5" />

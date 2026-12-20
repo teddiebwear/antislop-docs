@@ -53,6 +53,17 @@ npm run build
 # Jalankan unit test (Node.js native test runner)
 npm test
 
+# Compile Google Scholar & Mendeley MCP servers (TypeScript -> dist-mcp/)
+npm run build:mcp
+
+# Jalankan MCP server (stdio) atau local HTTP bridge
+npm run mcp:scholar
+npm run mcp:mendeley
+npm run mcp:bridge
+
+# Autentikasi OAuth Mendeley via CLI
+npm run mendeley:auth -- login
+
 # Build desktop Windows .exe (Neutralino.js)
 npm run build:exe
 

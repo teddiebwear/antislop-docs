@@ -83,7 +83,7 @@ function markdownOrTextToHtml(raw: string): string {
 }
 
 /**
- * Imports .docx (via Mammoth), .md, or .txt files into clean editor HTML.
+ * Imports .docx (via Mammoth), .pdf (via local MCP PDF extractor), .md, or .txt files into clean editor HTML.
  */
 export async function importDocxFile(file: File): Promise<ImportedDocxResult> {
   const lower = file.name.toLowerCase();
@@ -91,8 +91,47 @@ export async function importDocxFile(file: File): Promise<ImportedDocxResult> {
     const text = await file.text();
     return {
       html: markdownOrTextToHtml(text),
+      plainText: text,
       fileName: file.name,
       warnings: [],
+    };
+  }
+
+  if (lower.endsWith('.pdf')) {
+    const arrayBuffer = await file.arrayBuffer();
+    const base64 = arrayBufferToBase64(arrayBuffer);
+    let extracted: { pageCount?: number; fullText?: string } | null = null;
+    for (const url of ['/api/mcp/pdf/extract', 'http://127.0.0.1:43115/api/mcp/pdf/extract']) {
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ base64, fileName: file.name }),
+        });
+        if (!res.ok) continue;
+        const ct = res.headers.get('content-type') ?? '';
+        if (!ct.includes('application/json')) continue;
+        extracted = (await res.json()) as { pageCount?: number; fullText?: string };
+        break;
+      } catch {
+        // try next
+      }
+    }
+    if (!extracted || !extracted.fullText?.trim()) {
+      throw new Error(
+        'Gagal mengekstrak teks PDF. Pastikan PDF berbasis teks (bukan hasil scan gambar) dan dev server / mcp:bridge aktif.'
+      );
+    }
+    const paragraphs = extracted.fullText
+      .split(/\n{2,}|\r?\n/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const html = paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('') || '<p></p>';
+    return {
+      html,
+      plainText: extracted.fullText,
+      fileName: file.name,
+      warnings: [`Diekstrak dari ${extracted.pageCount ?? 1} halaman PDF.`],
     };
   }
 

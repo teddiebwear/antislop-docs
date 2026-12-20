@@ -247,7 +247,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             <input
               ref={docxInputRef}
               type="file"
-              accept=".docx,.txt,.md"
+              accept=".docx,.pdf,.txt,.md"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];

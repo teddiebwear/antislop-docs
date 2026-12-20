@@ -24,6 +24,7 @@ export interface AnalyzePayload {
   figures?: FigureItem[];
   allCitedKeysAcrossDoc?: string[];
   ignoredDiagnostics?: string[];
+  customDictionary?: string[];
 }
 
 export function getDiagnosticSignature(ruleId: string, matchedText: string): string {
@@ -124,6 +125,7 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
   let transitionOpenerCount = 0;
 
   let cursor = 0;
+  let longParagraphCount = 0;
   const rawParagraphs = plainText.split('\n');
   for (const para of rawParagraphs) {
     const paraStart = cursor;
@@ -131,6 +133,24 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
     const trimmed = para.trim();
     if (trimmed.length < 10) continue;
     const leadSpace = para.indexOf(trimmed);
+
+    // 3.0 Wall-of-text check (> 150 words in a single paragraph)
+    const paraWords = trimmed.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w));
+    if (paraWords.length > 150) {
+      longParagraphCount++;
+      diagnostics.push({
+        id: `d-${++diagCounter}`,
+        category: 'style',
+        severity: 'info',
+        ruleId: 'style-long-paragraph',
+        title: `Paragraf Terlalu Padat (${paraWords.length} kata)`,
+        message:
+          'Paragraf melebihi 150 kata (wall of text) sehingga melelahkan pembaca. Pecah menjadi dua paragraf dengan 1 gagasan utama per paragraf.',
+        matchedText: trimmed.slice(0, 60) + '…',
+        start: paraStart + leadSpace,
+        end: paraStart + leadSpace + trimmed.length,
+      });
+    }
 
     // 3a. Transition Opener Check
     const transMatch = trimmed.match(transitionOpeners);
@@ -359,13 +379,52 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
   const burstinessScore =
     sentenceCount < 3 ? 75 : Math.round(clamp((cv / 0.55) * 100, 15, 100));
 
+  // Readability metrics (Flesch Reading Ease & Gunning Fog Index)
+  const estimateSyllables = (word: string): number => {
+    const clean = word.toLowerCase().replace(/[^a-z]/g, '');
+    if (!clean) return 0;
+    const vowelGroups = clean.match(/[aeiouy]+/g);
+    return Math.max(1, vowelGroups ? vowelGroups.length : 1);
+  };
+  let totalSyllables = 0;
+  let complexWords = 0;
+  for (const w of allWords) {
+    const syl = estimateSyllables(w);
+    totalSyllables += syl;
+    if (syl >= 3 && w.length >= 7) complexWords++;
+  }
+  const avgSyllablesPerWord = wordCount > 0 ? totalSyllables / wordCount : 1.5;
+  const rawFlesch =
+    sentenceCount > 0 && wordCount > 0
+      ? 206.835 - 1.015 * avgSentenceLength - 84.6 * (avgSyllablesPerWord * 0.72)
+      : 65;
+  const readabilityScore = Math.round(clamp(rawFlesch, 5, 100));
+  const readabilityLabel =
+    readabilityScore >= 70
+      ? 'Mudah Dibaca'
+      : readabilityScore >= 45
+        ? 'Akademik Ideal'
+        : 'Padat / Teknis';
+  const complexPct = wordCount > 0 ? (complexWords / wordCount) * 100 : 0;
+  const fogIndex =
+    sentenceCount > 0 && wordCount > 0
+      ? Number((0.4 * (avgSentenceLength + complexPct)).toFixed(1))
+      : 10.0;
+
   const ignoredSet = new Set(payload.ignoredDiagnostics ?? []);
-  const activeDiagnostics =
-    ignoredSet.size > 0
-      ? diagnostics.filter(
-          (d) => !ignoredSet.has(getDiagnosticSignature(d.ruleId, d.matchedText))
-        )
-      : diagnostics;
+  const customDictSet = new Set(
+    (payload.customDictionary ?? []).map((w) => w.trim().toLowerCase()).filter(Boolean)
+  );
+  const activeDiagnostics = diagnostics.filter((d) => {
+    if (ignoredSet.has(getDiagnosticSignature(d.ruleId, d.matchedText))) return false;
+    if (
+      (d.category === 'linter' || d.category === 'style') &&
+      customDictSet.has(d.matchedText.trim().toLowerCase())
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   const slopCount = activeDiagnostics.filter((d) => d.category === 'slop').length;
   const linterCount = activeDiagnostics.filter((d) => d.category === 'linter').length;
@@ -402,6 +461,10 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
     naturalnessScore,
     academicScore,
     lexicalDiversity,
+    readabilityScore,
+    readabilityLabel,
+    fogIndex,
+    longParagraphCount,
     slopCount,
     linterCount,
     citationErrorCount,

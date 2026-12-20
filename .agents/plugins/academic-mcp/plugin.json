@@ -1,0 +1,4 @@
+{
+  "name": "academic-mcp",
+  "description": "Local TypeScript/Node.js MCP servers for Google Scholar and Mendeley integrated with AntiSlop Docs."
+}

@@ -1,4 +1,4 @@
-export type CitationStyle = 'APA' | 'IEEE';
+export type CitationStyle = 'APA' | 'IEEE' | 'Harvard' | 'Chicago' | 'Vancouver';
 
 export type ChapterKind = 'frontmatter' | 'chapter' | 'backmatter';
 
@@ -106,6 +106,7 @@ export interface PendingDocxPatch {
   title: string;
   matchedText: string;
   suggestion: string;
+  occurrenceIndex?: number; // 0-based occurrence index; undefined = first match, -1 = all matches
 }
 
 export interface ThesisDocument {
@@ -164,6 +165,10 @@ export interface AnalysisMetrics {
   naturalnessScore: number; // 0-100 (higher = less AI-slop)
   academicScore: number; // 0-100
   lexicalDiversity: number; // 0-100% (unique meaningful words / total meaningful words)
+  readabilityScore: number; // 0-100 (Flesch Reading Ease)
+  readabilityLabel: string; // e.g. "Mudah", "Akademik Ideal", "Padat / Teknis"
+  fogIndex: number; // Gunning Fog Index
+  longParagraphCount: number; // Paragraphs > 150 words
   slopCount: number;
   linterCount: number;
   citationErrorCount: number;

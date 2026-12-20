@@ -40,7 +40,9 @@ import {
   Copy,
   Check,
   FileUp,
+  Sparkles,
 } from 'lucide-react';
+import type { HumanizeMode } from '../utils/aiRewriterClient';
 import {
   AddonId,
   Chapter,
@@ -68,6 +70,9 @@ export interface EditorHandle {
   insertCitation: (refKey: string) => void;
   insertRawText: (text: string) => void;
   replaceChapterHtml: (html: string) => void;
+  getSelectedText: () => { text: string; from: number; to: number } | null;
+  replaceSelection: (text: string, range?: { from: number; to: number }) => boolean;
+  replaceTextRange: (start: number, end: number, replacement: string) => boolean;
   openFindReplace: () => void;
   copyCleanText: () => void;
   adjustZoom: (deltaOrReset: 'in' | 'out' | 'reset') => void;
@@ -109,6 +114,11 @@ interface ThesisEditorProps {
   onSelectDiagnostic: (id: string) => void;
   onOpenCitationPicker: () => void;
   onOpenFigurePicker: () => void;
+  onSelectionChange?: (selection: { text: string; from: number; to: number } | null) => void;
+  onQuickHumanizeSelection?: (
+    mode: HumanizeMode,
+    selection: { text: string; from: number; to: number }
+  ) => void;
   onDropDocumentFile: (file: File) => void;
   editorHandleRef: React.MutableRefObject<EditorHandle | null>;
 }
@@ -136,6 +146,8 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
   onSelectDiagnostic,
   onOpenCitationPicker,
   onOpenFigurePicker,
+  onSelectionChange,
+  onQuickHumanizeSelection,
   onDropDocumentFile,
   editorHandleRef,
 }) => {
@@ -156,6 +168,16 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
 
   // Inline autocomplete for [@ and [[ref:
   const [autocomplete, setAutocomplete] = useState<AutocompleteState | null>(null);
+
+  // Floating Bubble Menu above highlighted text
+  const [bubbleState, setBubbleState] = useState<{
+    text: string;
+    from: number;
+    to: number;
+    top: number;
+    left: number;
+  } | null>(null);
+  const editorWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const editor = useEditor({
     extensions: [
@@ -185,6 +207,36 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
     onCreate({ editor: ed }) {
       const { plainText } = extractTextWithPosMap(ed.state.doc);
       onChangeContent(ed.getHTML(), plainText);
+    },
+    onSelectionUpdate({ editor: ed }) {
+      const { from, to } = ed.state.selection;
+      if (to > from) {
+        const text = ed.state.doc.textBetween(from, to, '\n').trim();
+        onSelectionChange?.(text ? { text, from, to } : null);
+        if (text.length >= 4 && editorWrapperRef.current) {
+          try {
+            const startCoords = ed.view.coordsAtPos(from);
+            const endCoords = ed.view.coordsAtPos(to);
+            const rect = editorWrapperRef.current.getBoundingClientRect();
+            const midX = (startCoords.left + endCoords.right) / 2 - rect.left;
+            const topY = Math.max(8, startCoords.top - rect.top - 44);
+            setBubbleState({
+              text,
+              from,
+              to,
+              top: topY,
+              left: Math.max(120, Math.min(rect.width - 120, midX)),
+            });
+          } catch {
+            setBubbleState(null);
+          }
+        } else {
+          setBubbleState(null);
+        }
+      } else {
+        onSelectionChange?.(null);
+        setBubbleState(null);
+      }
     },
     onUpdate({ editor: ed }) {
       const { plainText } = extractTextWithPosMap(ed.state.doc);
@@ -339,6 +391,29 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
         editor.commands.setContent(html, true);
         const { plainText } = extractTextWithPosMap(editor.state.doc);
         onChangeContent(editor.getHTML(), plainText);
+      },
+      getSelectedText() {
+        const { from, to } = editor.state.selection;
+        if (to <= from) return null;
+        const text = editor.state.doc.textBetween(from, to, '\n').trim();
+        return text ? { text, from, to } : null;
+      },
+      replaceSelection(text: string, range?: { from: number; to: number }) {
+        const from = range?.from ?? editor.state.selection.from;
+        const to = range?.to ?? editor.state.selection.to;
+        if (to <= from) return false;
+        editor.chain().focus().insertContentAt({ from, to }, text).run();
+        return true;
+      },
+      replaceTextRange(start: number, end: number, replacement: string) {
+        const { posMap } = extractTextWithPosMap(editor.state.doc);
+        if (start < 0 || start >= posMap.length) return false;
+        const from = posMap[start];
+        const endIdx = Math.min(end - 1, posMap.length - 1);
+        const to = posMap[endIdx] + 1;
+        if (from === undefined || to === undefined || from >= to) return false;
+        editor.chain().focus().insertContentAt({ from, to }, replacement).run();
+        return true;
       },
       openFindReplace() {
         setShowFindBar(true);
@@ -599,7 +674,7 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
         e.preventDefault();
         setIsDraggingFile(false);
         const file = e.dataTransfer.files?.[0];
-        if (file && /\.(docx|txt|md)$/i.test(file.name)) {
+        if (file && /\.(docx|pdf|txt|md)$/i.test(file.name)) {
           onDropDocumentFile(file);
         }
       }}
@@ -613,7 +688,7 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
               Lepaskan file untuk diperiksa & diperbaiki
             </div>
             <div className="text-xs text-stone-500 mt-1">
-              Mendukung .docx, .txt, dan .md (Auto-Detect format otomatis)
+              Mendukung .docx, .pdf, .txt, dan .md (Auto-Detect format otomatis)
             </div>
           </div>
         </div>
@@ -1011,7 +1086,75 @@ export const ThesisEditor: React.FC<ThesisEditorProps> = ({
       )}
 
       {/* Document Canvas (Material 3 + LibreOffice A4 Paper Feel) */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 bg-[#E9EEF6]">
+      <div
+        ref={editorWrapperRef}
+        className="relative flex-1 overflow-y-auto px-4 sm:px-8 py-6 bg-[#E9EEF6]"
+      >
+        {/* Floating AI Humanizer Bubble Menu on text selection */}
+        {bubbleState && onQuickHumanizeSelection && (
+          <div
+            onMouseDown={(e) => e.preventDefault()}
+            style={{ top: bubbleState.top, left: bubbleState.left }}
+            className="no-print absolute -translate-x-1/2 z-40 flex items-center gap-1 px-1.5 py-1 rounded-full bg-stone-900 text-white shadow-xl border border-stone-700/80 text-[11px]"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                onQuickHumanizeSelection('anti_slop', {
+                  text: bubbleState.text,
+                  from: bubbleState.from,
+                  to: bubbleState.to,
+                });
+                setBubbleState(null);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0B57D0] hover:bg-[#1a68e8] font-semibold cursor-pointer"
+              title="Parafrase anti AI-slop (Ctrl+Shift+H)"
+            >
+              <Sparkles className="w-3 h-3" />
+              Humanize
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onQuickHumanizeSelection('concise', {
+                  text: bubbleState.text,
+                  from: bubbleState.from,
+                  to: bubbleState.to,
+                });
+                setBubbleState(null);
+              }}
+              className="px-2 py-0.5 rounded-full hover:bg-stone-700 cursor-pointer"
+            >
+              Ringkas
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onQuickHumanizeSelection('formal', {
+                  text: bubbleState.text,
+                  from: bubbleState.from,
+                  to: bubbleState.to,
+                });
+                setBubbleState(null);
+              }}
+              className="px-2 py-0.5 rounded-full hover:bg-stone-700 cursor-pointer"
+            >
+              Formal EYD
+            </button>
+            {enabledAddons.includes('citations') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenCitationPicker();
+                  setBubbleState(null);
+                }}
+                className="px-2 py-0.5 rounded-full hover:bg-stone-700 text-violet-300 cursor-pointer"
+              >
+                + Sitasi
+              </button>
+            )}
+          </div>
+        )}
         <div
           className={`mx-auto bg-white rounded-xl shadow-[0_1px_3px_rgba(0,0,0,0.06),0_8px_24px_rgba(28,27,24,0.04)] border border-stone-200/80 px-8 sm:px-14 py-10 transition-all ${
             zenMode ? 'max-w-[740px] my-4' : 'max-w-[800px]'
