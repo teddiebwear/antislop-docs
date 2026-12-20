@@ -45,12 +45,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "release/AntiSlopDocs/AntiSlopDocs-win_x64.exe" "$stage/AntiSlopDocs.exe"
           Copy-Item "release/AntiSlopDocs/resources.neu" "$stage/resources.neu"
-          @"
-AntiSlop Docs ($tag) — Versi Portable Windows x64
-=================================================
-PENTING: Ekstrak SEMUA isi file ZIP ini ke satu folder terlebih dahulu sebelum menjalankan AntiSlopDocs.exe!
-File 'AntiSlopDocs.exe' dan 'resources.neu' HARUS berada di folder yang sama.
-"@ | Set-Content -Encoding UTF8 "$stage/BACA-DULU.txt"
+          $readmeLines = @(
+            "AntiSlop Docs ($tag) - Versi Portable Windows x64",
+            "=================================================",
+            "PENTING: Ekstrak SEMUA isi file ZIP ini ke satu folder terlebih dahulu sebelum menjalankan AntiSlopDocs.exe!",
+            "File 'AntiSlopDocs.exe' dan 'resources.neu' HARUS berada di folder yang sama."
+          )
+          $readmeLines | Set-Content -Encoding UTF8 "$stage/BACA-DULU.txt"
           Compress-Archive -Force -Path "$stage/*" -DestinationPath "release/AntiSlopDocs-$tag-win-x64-portable.zip"
 
       - name: Build Tauri Windows NSIS single-file installer (.exe)
