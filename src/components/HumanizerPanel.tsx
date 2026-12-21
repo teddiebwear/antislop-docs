@@ -140,12 +140,23 @@ export const HumanizerPanel: React.FC<HumanizerPanelProps> = ({
   }, [quickRequest, settings, documentTypeLabel]);
 
   const handleSaveSecureConfig = async () => {
+    onUpdateSettings(settings);
     const res = await saveSecureAiConfig(settings);
     if (res.saved) {
       setDiskKeyNotice(
         res.maskedApiKey
           ? `Tersimpan aman ke disk (${res.maskedApiKey})`
           : 'Konfigurasi AI tersimpan ke disk lokal.'
+      );
+    } else {
+      const masked =
+        settings.apiKey.trim().length > 8
+          ? `${settings.apiKey.trim().slice(0, 4)}…${settings.apiKey.trim().slice(-4)}`
+          : '';
+      setDiskKeyNotice(
+        masked
+          ? `Tersimpan aman di penyimpanan lokal aplikasi (${masked}) — koneksi API langsung aktif.`
+          : 'Konfigurasi AI tersimpan di penyimpanan lokal aplikasi.'
       );
     }
   };

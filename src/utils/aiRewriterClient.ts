@@ -128,19 +128,21 @@ export function saveAiSettings(settings: AiRewriterSettings): void {
 }
 
 async function callBridgeJson<T>(endpoint: string, body: unknown): Promise<T> {
-  const init: RequestInit = {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  };
-
   let response: Response | null = null;
   let lastError: unknown;
   const candidates = [`/api/mcp${endpoint}`, `${STANDALONE_BRIDGE_BASE}/api/mcp${endpoint}`];
 
   for (const url of candidates) {
     try {
-      const res = await fetch(url, init);
+      const controller = new AbortController();
+      const timeoutId = globalThis.setTimeout(() => controller.abort(), 2500);
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      globalThis.clearTimeout(timeoutId);
       const ct = res.headers.get('content-type') ?? '';
       if (!ct.includes('application/json')) continue;
       response = res;
@@ -220,20 +222,28 @@ async function directBrowserRewriteFallback(params: {
   settings: AiRewriterSettings;
   documentType?: string;
   instruction?: string;
+  diagnosticContext?: {
+    title: string;
+    message: string;
+    surroundingContext?: string;
+  };
 }): Promise<AiRewriteResponse> {
-  const { settings, text, mode, documentType, instruction } = params;
+  const { settings, text, mode, documentType, instruction, diagnosticContext } = params;
   const t0 = performance.now();
+  const diagNote = diagnosticContext
+    ? ` Fokus perbaikan: ${diagnosticContext.title} — ${diagnosticContext.message}.`
+    : '';
   const sysPrompt =
     `Anda adalah editor humanizer untuk AntiSlop Docs (${documentType ?? 'Dokumen'}). ` +
-    `Mode: ${mode}. Pertahankan bahasa asli, sitasi [@Key], rujukan [[ref:...]], dan fakta. ` +
-    `Kembalikan HANYA hasil teks tanpa penjelasan.${instruction ? ` Instruksi: ${instruction}` : ''}`;
+    `Mode: ${mode}. Pertahankan bahasa asli dokumen (Indonesia atau English), sitasi [@Key], rujukan [[ref:...]], dan fakta. ` +
+    `Kembalikan HANYA hasil teks tanpa penjelasan.${diagNote}${instruction ? ` Instruksi: ${instruction}` : ''}`;
 
   if (settings.provider === 'gemini') {
     if (!settings.apiKey.trim()) {
-      throw new Error('Bridge lokal tidak aktif dan Gemini API Key belum diisi.');
+      throw new Error('Gemini API Key belum diisi. Masukkan API Key dari Google AI Studio terlebih dahulu.');
     }
     const base = (settings.baseUrl || PROVIDER_DEFAULTS.gemini.baseUrl).replace(/\/+$/, '');
-    const model = settings.model || PROVIDER_DEFAULTS.gemini.model;
+    const model = (settings.model || PROVIDER_DEFAULTS.gemini.model).replace(/^models\//, '');
     const res = await fetch(
       `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(settings.apiKey.trim())}`,
       {
@@ -245,7 +255,17 @@ async function directBrowserRewriteFallback(params: {
         }),
       }
     );
-    if (!res.ok) throw new Error(`Gemini error (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) {
+      const errBody = await res.text();
+      let detail = errBody.slice(0, 220);
+      try {
+        const parsed = JSON.parse(errBody) as { error?: { message?: string } };
+        if (parsed.error?.message) detail = parsed.error.message;
+      } catch {
+        // keep raw slice
+      }
+      throw new Error(`Gemini API error (${res.status}): ${detail}`);
+    }
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
@@ -273,13 +293,126 @@ async function directBrowserRewriteFallback(params: {
         ],
       }),
     });
-    if (!res.ok) throw new Error(`OpenAI-compatible error (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`OpenAI-compatible error (${res.status}): ${errBody.slice(0, 220)}`);
+    }
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
     const out = data.choices?.[0]?.message?.content?.trim() ?? '';
     return { rewrittenText: out, provider: 'openai', model, durationMs: Math.round(performance.now() - t0) };
   }
 
-  throw new Error('Bridge lokal tidak aktif. Jalankan npm run dev atau npm run mcp:bridge untuk Ollama.');
+  if (settings.provider === 'ollama') {
+    const base = (settings.baseUrl || PROVIDER_DEFAULTS.ollama.baseUrl).replace(/\/+$/, '');
+    const model = settings.model || PROVIDER_DEFAULTS.ollama.model;
+    const res = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        messages: [
+          { role: 'system', content: sysPrompt },
+          { role: 'user', content: text },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Ollama error (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    }
+    const data = (await res.json()) as { message?: { content?: string } };
+    const out = data.message?.content?.trim() ?? '';
+    return { rewrittenText: out, provider: 'ollama', model, durationMs: Math.round(performance.now() - t0) };
+  }
+
+  throw new Error('Provider AI tidak dikenali.');
+}
+
+async function directBrowserProbeFallback(
+  settings: Pick<AiRewriterSettings, 'provider' | 'baseUrl' | 'apiKey'>
+): Promise<AiProbeResponse> {
+  if (settings.provider === 'gemini') {
+    const key = settings.apiKey.trim();
+    if (!key) {
+      throw new Error('API Key Google Gemini belum diisi.');
+    }
+    const base = (settings.baseUrl || PROVIDER_DEFAULTS.gemini.baseUrl).replace(/\/+$/, '');
+    const res = await fetch(`${base}/models?key=${encodeURIComponent(key)}`);
+    if (!res.ok) {
+      const errBody = await res.text();
+      let detail = errBody.slice(0, 220);
+      try {
+        const parsed = JSON.parse(errBody) as { error?: { message?: string } };
+        if (parsed.error?.message) detail = parsed.error.message;
+      } catch {
+        // ignore
+      }
+      throw new Error(`Koneksi Gemini gagal (${res.status}): ${detail}`);
+    }
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const models = (data.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+      .map((m) => (m.name ?? '').replace(/^models\//, ''))
+      .filter((name) => /^gemini-/i.test(name));
+
+    // Prioritize latest flash/pro models first
+    models.sort((a, b) => {
+      const score = (n: string) =>
+        n === 'gemini-2.5-flash'
+          ? 0
+          : n.startsWith('gemini-2.5-')
+            ? 1
+            : n.startsWith('gemini-2.0-')
+              ? 2
+              : 3;
+      return score(a) - score(b) || a.localeCompare(b);
+    });
+
+    return {
+      ok: true,
+      models: models.length > 0 ? models : [PROVIDER_DEFAULTS.gemini.model],
+      message: `Terhubung langsung ke Google Gemini (${models.length} model tersedia).`,
+    };
+  }
+
+  if (settings.provider === 'openai') {
+    const base = (settings.baseUrl || PROVIDER_DEFAULTS.openai.baseUrl).replace(/\/+$/, '');
+    const headers: Record<string, string> = {};
+    if (settings.apiKey.trim()) {
+      headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+    }
+    const res = await fetch(`${base}/models`, { headers });
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`Koneksi OpenAI-Compatible gagal (${res.status}): ${errBody.slice(0, 220)}`);
+    }
+    const data = (await res.json()) as { data?: Array<{ id?: string }> };
+    const models = (data.data ?? [])
+      .map((m) => m.id ?? '')
+      .filter(Boolean)
+      .slice(0, 40);
+    return {
+      ok: true,
+      models,
+      message: `Terhubung langsung ke endpoint OpenAI-Compatible (${models.length} model).`,
+    };
+  }
+
+  // Ollama direct local probe
+  const base = (settings.baseUrl || PROVIDER_DEFAULTS.ollama.baseUrl).replace(/\/+$/, '');
+  const res = await fetch(`${base}/api/tags`);
+  if (!res.ok) {
+    throw new Error(`Gagal terhubung ke Ollama (${res.status}). Pastikan Ollama sedang berjalan.`);
+  }
+  const data = (await res.json()) as { models?: Array<{ name?: string }> };
+  const models = (data.models ?? []).map((m) => m.name ?? '').filter(Boolean);
+  return {
+    ok: true,
+    models,
+    message: `Terhubung langsung ke Ollama lokal (${models.length} model).`,
+  };
 }
 
 export async function requestAiRewrite(params: {
@@ -307,12 +440,8 @@ export async function requestAiRewrite(params: {
       diagnosticContext: params.diagnosticContext,
     });
   } catch (err) {
-    // Fallback to direct browser API call if local bridge is unreachable (e.g. pure static/desktop build)
-    if (
-      err instanceof Error &&
-      err.message.includes('Bridge AI lokal tidak aktif') &&
-      (params.settings.provider === 'gemini' || params.settings.provider === 'openai')
-    ) {
+    // Fallback to direct browser/desktop API call if local bridge is unreachable (e.g. standalone .exe)
+    if (err instanceof Error && err.message.includes('Bridge AI lokal tidak aktif')) {
       return directBrowserRewriteFallback(params);
     }
     throw err;
@@ -427,11 +556,19 @@ export async function requestAiRewriteStream(
 export async function probeAiProvider(
   settings: Pick<AiRewriterSettings, 'provider' | 'baseUrl' | 'apiKey'>
 ): Promise<AiProbeResponse> {
-  return callBridgeJson<AiProbeResponse>('/ai/models', {
-    provider: settings.provider,
-    baseUrl: settings.baseUrl,
-    apiKey: settings.apiKey,
-  });
+  try {
+    return await callBridgeJson<AiProbeResponse>('/ai/models', {
+      provider: settings.provider,
+      baseUrl: settings.baseUrl,
+      apiKey: settings.apiKey,
+    });
+  } catch (err) {
+    // Direct API probe fallback when running standalone desktop .exe without Node bridge
+    if (err instanceof Error && err.message.includes('Bridge AI lokal tidak aktif')) {
+      return directBrowserProbeFallback(settings);
+    }
+    throw err;
+  }
 }
 
 export function extractSurroundingContext(
