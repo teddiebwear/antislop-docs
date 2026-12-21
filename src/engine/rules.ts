@@ -1,11 +1,16 @@
 import type { DiagnosticCategory, DiagnosticSeverity } from '../types/thesis';
 
+export type RuleLanguage = 'id' | 'en' | 'both';
+
 export interface PatternRule {
   id: string;
+  lang?: RuleLanguage; // defaults to 'id' if omitted
   category: DiagnosticCategory;
   severity: DiagnosticSeverity;
   title: string;
+  titleEn?: string;
   message: string;
+  messageEn?: string;
   pattern: RegExp;
   suggestion?: string;
 }
@@ -70,25 +75,138 @@ export const AI_SLOP_RULES: PatternRule[] = [
     pattern: /\b(lanskap yang terus berubah|menyelami lebih dalam|membuka jalan bagi|menggarisbawahi pentingnya|sinergi yang harmonis|transformasi yang mendalam)\b/gi,
   },
   {
+    id: 'slop-en-rapidly-evolving',
+    lang: 'en',
+    category: 'slop',
+    severity: 'warning',
+    title: 'Klise Pembuka AI (EN)',
+    titleEn: 'AI-Slop Opener Cliché (EN)',
+    message:
+      'Frasa pembuka "in today\'s rapidly evolving..." adalah pola khas LLM. Langsung masuk ke fenomena atau data spesifik.',
+    messageEn:
+      'Opening with "in today\'s rapidly evolving..." is a strong LLM cliché. Lead directly with concrete context or data.',
+    pattern: /\bin today'?s (?:rapidly|ever[- ])evolving (?:world|landscape|era|digital age)\b/gi,
+    suggestion: 'currently',
+  },
+  {
+    id: 'slop-en-worth-noting',
+    lang: 'en',
+    category: 'slop',
+    severity: 'warning',
+    title: 'Filler AI ("It is worth/important noting that")',
+    titleEn: 'AI Filler ("It is worth/important noting that")',
+    message:
+      'Frasa filler khas AI. Hapus frasa ini atau ringkas menjadi "Notably," agar kalimat lebih tajam.',
+    messageEn:
+      'Common AI filler phrase. Remove it or tighten to "Notably," to state the point directly.',
+    pattern: /\bit is (?:worth|important) (?:noting|to note) that\b/gi,
+    suggestion: 'Notably,',
+  },
+  {
+    id: 'slop-en-delve',
+    lang: 'en',
+    category: 'slop',
+    severity: 'warning',
+    title: 'Diksi Khas AI ("delve into")',
+    titleEn: 'AI Buzzword ("delve into")',
+    message:
+      'Kata "delve into" sangat sering muncul dalam teks generatif LLM. Ganti dengan "examine" atau "analyze".',
+    messageEn:
+      '"Delve into" is heavily overused by LLMs. Replace with a concrete academic verb such as "examine" or "analyze".',
+    pattern: /\bdelv(?:e|es|ing|ed) (?:deeply )?into\b/gi,
+    suggestion: 'examine',
+  },
+  {
+    id: 'slop-en-pivotal-role',
+    lang: 'en',
+    category: 'slop',
+    severity: 'warning',
+    title: 'Hiperbola AI ("plays a crucial/pivotal role")',
+    titleEn: 'AI Hyperbole ("plays a crucial/pivotal role")',
+    message:
+      'Hindari hiperbola generik "plays a pivotal/crucial role". Jelaskan pengaruh terukurnya secara langsung.',
+    messageEn:
+      'Avoid generic hyperbole like "plays a pivotal/crucial role". State the measurable effect directly.',
+    pattern: /\bplays? a (?:pivotal|crucial|vital|key|paramount) role in\b/gi,
+    suggestion: 'directly affects',
+  },
+  {
     id: 'slop-en-cliche',
+    lang: 'en',
     category: 'slop',
     severity: 'warning',
     title: 'AI-Slop Cliché (EN)',
+    titleEn: 'AI-Slop Cliché (EN)',
     message:
-      'Frasa bahasa Inggris ini sangat khas output LLM (delve, tapestry, rapidly evolving, worth noting). Ganti dengan bahasa akademik yang konkret.',
+      'Frasa bahasa Inggris ini sangat khas output LLM (tapestry, testament to, foster innovation, multifaceted nature). Ganti dengan bahasa akademik yang konkret.',
+    messageEn:
+      'This phrasing is a hallmark of LLM-generated prose (tapestry, testament to, foster innovation, multifaceted). Replace with concrete academic wording.',
     pattern:
-      /\b(in today'?s rapidly evolving|it is (worth|important) noting that|delve into|rich tapestry|pivotal role|testament to|foster innovation|leverage the power of|multifaceted nature)\b/gi,
+      /\b(rich tapestry|testament to|foster innovation|leverage the power of|multifaceted nature|ever-evolving landscape|underscores? the importance of|pave the way for)\b/gi,
+  },
+  {
+    id: 'slop-en-conclusion-cliche',
+    lang: 'en',
+    category: 'slop',
+    severity: 'warning',
+    title: 'Penutup Klise AI (EN)',
+    titleEn: 'AI Conclusion Cliché (EN)',
+    message:
+      'Frasa "In conclusion, it can be concluded that" bersifat redundan dan khas LLM. Langsung nyatakan temuan utama.',
+    messageEn:
+      '"In conclusion, it can be concluded that" is redundant and typical of LLM output. State the main finding directly.',
+    pattern: /\b(?:in conclusion|overall),?\s*it can be (?:concluded|inferred|seen) that\b/gi,
+    suggestion: 'Based on the results,',
   },
   {
     id: 'slop-rule-of-three',
+    lang: 'id',
     category: 'slop',
     severity: 'info',
     title: 'Pola Struktur AI (Rule of Three)',
+    titleEn: 'AI Structural Pattern (Rule of Three)',
     message:
       'Pola tiga kata sifat/keterangan berurutan ("X, Y, dan Z") sangat sering muncul dalam teks generatif AI. Pastikan setiap kata benar-benar memiliki makna terukur.',
+    messageEn:
+      'Three-item adjective lists ("X, Y, dan Z") are a common AI pattern. Ensure every item carries distinct, measurable meaning.',
     pattern: /\b[a-zA-Z]{4,16},\s+[a-zA-Z]{4,16},\s+dan\s+[a-zA-Z]{4,16}\b/gi,
   },
+  {
+    id: 'slop-en-rule-of-three',
+    lang: 'en',
+    category: 'slop',
+    severity: 'info',
+    title: 'Pola Struktur AI (Rule of Three EN)',
+    titleEn: 'AI Structural Pattern (Rule of Three)',
+    message:
+      'Pola tiga kata berurutan ("X, Y, and Z") sering muncul berlebihan pada teks AI. Pastikan ketiganya benar-benar spesifik.',
+    messageEn:
+      'Triadic lists ("X, Y, and Z") frequently appear in LLM prose. Verify each term adds concrete meaning.',
+    pattern: /\b[a-zA-Z]{5,16},\s+[a-zA-Z]{5,16},\s+and\s+[a-zA-Z]{5,16}\b/gi,
+  },
 ];
+
+export const ENGLISH_STOPWORDS = new Set([
+  'the', 'and', 'with', 'for', 'from', 'that', 'this', 'which', 'their', 'there',
+  'these', 'those', 'have', 'been', 'will', 'would', 'could', 'should', 'about',
+  'between', 'through', 'during', 'before', 'after', 'without', 'within', 'where',
+  'when', 'while', 'because', 'although', 'however', 'therefore', 'using', 'based',
+  'into', 'also', 'only', 'very', 'more', 'most', 'some', 'such', 'other', 'than',
+  'research', 'study', 'paper', 'chapter', 'section', 'results', 'table', 'figure',
+]);
+
+export const ENGLISH_ACADEMIC_SYNONYMS: Record<string, string[]> = {
+  system: ['framework', 'architecture', 'platform', 'mechanism'],
+  method: ['approach', 'technique', 'procedure', 'protocol'],
+  using: ['applying', 'employing', 'adopting', 'implementing'],
+  shows: ['demonstrates', 'indicates', 'reveals', 'illustrates'],
+  improve: ['enhance', 'strengthen', 'optimize', 'refine'],
+  important: ['essential', 'significant', 'critical', 'primary'],
+  problem: ['issue', 'challenge', 'limitation', 'bottleneck'],
+  analysis: ['evaluation', 'assessment', 'examination', 'inspection'],
+  process: ['workflow', 'procedure', 'pipeline', 'mechanism'],
+  result: ['finding', 'outcome', 'observation', 'output'],
+};
 
 export const INDONESIAN_STOPWORDS = new Set([
   'yang', 'untuk', 'dengan', 'dalam', 'pada', 'dari', 'atau', 'oleh', 'akan',
@@ -441,20 +559,49 @@ export const EYD_LINTER_RULES: PatternRule[] = [
   },
   {
     id: 'eyd-spasi-ganda',
+    lang: 'both',
     category: 'linter',
     severity: 'info',
     title: 'Spasi Ganda Tidak Perlu',
+    titleEn: 'Unnecessary Double Space',
     message: 'Terdapat dua atau lebih spasi berurutan antar kata.',
+    messageEn: 'Two or more consecutive spaces found between words.',
     pattern: /(?<=[^\s]) {2,}(?=[^\s])/g,
     suggestion: ' ',
   },
   {
     id: 'eyd-spasi-tanda-baca',
+    lang: 'both',
     category: 'linter',
     severity: 'warning',
     title: 'Spasi Sebelum Tanda Baca',
+    titleEn: 'Space Before Punctuation',
     message: 'Tanda baca koma, titik, titik koma, atau titik dua tidak boleh didahului spasi.',
+    messageEn: 'Punctuation marks (, . ; : ! ?) should not be preceded by a space.',
     pattern: /\s+([,.;:!?])(?!\d)/g,
+  },
+  {
+    id: 'typo-repeated-punct',
+    lang: 'both',
+    category: 'linter',
+    severity: 'warning',
+    title: 'Tanda Baca Ganda (Tipografi)',
+    titleEn: 'Repeated Punctuation (Typography)',
+    message: 'Hindari tanda baca ganda seperti "!!", "??", atau ",," dalam dokumen formal.',
+    messageEn: 'Avoid repeated punctuation marks like "!!", "??", or ",," in formal documents.',
+    pattern: /([,!?;:])\1+/g,
+  },
+  {
+    id: 'typo-ellipsis-dots',
+    lang: 'both',
+    category: 'style',
+    severity: 'info',
+    title: 'Tipografi Elipsis ("...")',
+    titleEn: 'Ellipsis Typography ("...")',
+    message: 'Untuk tipografi yang lebih rapi, gunakan karakter elipsis tunggal "…".',
+    messageEn: 'For cleaner typography, use the single ellipsis character "…".',
+    pattern: /\.{3}(?!\.)/g,
+    suggestion: '…',
   },
   // Extended KBBI V / EYD V dictionary rules
   ...(
@@ -584,11 +731,187 @@ export const FORMAL_TONE_RULES: PatternRule[] = [
   },
   {
     id: 'formal-cuma',
+    lang: 'id',
     category: 'linter',
     severity: 'info',
     title: 'Kata Kurang Formal',
+    titleEn: 'Informal Word (ID)',
     message: 'Pertimbangkan mengganti "cuma" dengan "hanya" agar lebih resmi.',
+    messageEn: 'Consider replacing informal Indonesian "cuma" with "hanya".',
     pattern: /\bcuma\b/gi,
     suggestion: 'hanya',
+  },
+];
+
+export const ENGLISH_LINTER_RULES: PatternRule[] = [
+  {
+    id: 'en-wordy-in-order-to',
+    lang: 'en',
+    category: 'linter',
+    severity: 'info',
+    title: 'Frasa Bertele-tele (EN)',
+    titleEn: 'Wordy Phrase ("in order to")',
+    message: '"in order to" dapat diringkas menjadi "to" agar kalimat bahasa Inggris lebih padat.',
+    messageEn: '"in order to" can usually be tightened to "to" for clearer, more concise writing.',
+    pattern: /\bin order to\b/gi,
+    suggestion: 'to',
+  },
+  {
+    id: 'en-wordy-due-to-fact',
+    lang: 'en',
+    category: 'linter',
+    severity: 'warning',
+    title: 'Frasa Bertele-tele (EN)',
+    titleEn: 'Wordy Phrase ("due to the fact that")',
+    message: 'Ganti "due to the fact that" dengan "because" agar lebih ringkas dan profesional.',
+    messageEn: 'Replace "due to the fact that" with "because" for clearer academic style.',
+    pattern: /\bdue to the fact that\b/gi,
+    suggestion: 'because',
+  },
+  {
+    id: 'en-wordy-point-in-time',
+    lang: 'en',
+    category: 'linter',
+    severity: 'warning',
+    title: 'Frasa Bertele-tele (EN)',
+    titleEn: 'Wordy Phrase ("at this point in time")',
+    message: 'Ganti "at this point in time" dengan "currently".',
+    messageEn: 'Replace "at this point in time" with "currently".',
+    pattern: /\bat this point in time\b/gi,
+    suggestion: 'currently',
+  },
+  {
+    id: 'en-wordy-large-number',
+    lang: 'en',
+    category: 'linter',
+    severity: 'info',
+    title: 'Frasa Bertele-tele (EN)',
+    titleEn: 'Wordy Phrase ("a large number of")',
+    message: 'Ganti "a large number of" dengan "many" untuk kalimat yang lebih langsung.',
+    messageEn: 'Replace "a large number of" with "many" for tighter prose.',
+    pattern: /\ba large number of\b/gi,
+    suggestion: 'many',
+  },
+  {
+    id: 'en-wordy-in-the-event',
+    lang: 'en',
+    category: 'linter',
+    severity: 'info',
+    title: 'Frasa Bertele-tele (EN)',
+    titleEn: 'Wordy Phrase ("in the event that")',
+    message: 'Ganti "in the event that" dengan "if".',
+    messageEn: 'Replace "in the event that" with "if".',
+    pattern: /\bin the event that\b/gi,
+    suggestion: 'if',
+  },
+  {
+    id: 'en-wordy-for-the-purpose',
+    lang: 'en',
+    category: 'linter',
+    severity: 'info',
+    title: 'Frasa Bertele-tele (EN)',
+    titleEn: 'Wordy Phrase ("for the purpose of")',
+    message: 'Ganti "for the purpose of" dengan "for" atau "to".',
+    messageEn: 'Replace "for the purpose of" with "for".',
+    pattern: /\bfor the purpose of\b/gi,
+    suggestion: 'for',
+  },
+  {
+    id: 'en-grammar-irregardless',
+    lang: 'en',
+    category: 'linter',
+    severity: 'error',
+    title: 'Kata Tidak Baku (EN)',
+    titleEn: 'Non-Standard Word ("irregardless")',
+    message: 'Gunakan "regardless", bukan "irregardless".',
+    messageEn: 'Use "regardless" instead of the non-standard "irregardless".',
+    pattern: /\birregardless\b/gi,
+    suggestion: 'regardless',
+  },
+  {
+    id: 'en-grammar-alot',
+    lang: 'en',
+    category: 'linter',
+    severity: 'error',
+    title: 'Salah Eja (EN)',
+    titleEn: 'Misspelling ("alot")',
+    message: '"alot" bukan kata baku bahasa Inggris; tulis "a lot" atau "many".',
+    messageEn: '"alot" is not a standard word; write "a lot" (or "many" in formal text).',
+    pattern: /\balot\b/gi,
+    suggestion: 'a lot',
+  },
+  {
+    id: 'en-grammar-modal-of',
+    lang: 'en',
+    category: 'linter',
+    severity: 'error',
+    title: 'Kesalahan Tata Bahasa (EN)',
+    titleEn: 'Grammar Error ("should/could/would of")',
+    message: 'Gunakan "have", bukan "of" setelah should/could/would.',
+    messageEn: 'Use "have" instead of "of" after should/could/would.',
+    pattern: /\b(should|could|would)\s+of\b/gi,
+  },
+];
+
+export const ENGLISH_FORMAL_TONE_RULES: PatternRule[] = [
+  {
+    id: 'en-formal-gonna',
+    lang: 'en',
+    category: 'linter',
+    severity: 'warning',
+    title: 'Bahasa Tidak Formal (EN)',
+    titleEn: 'Informal Contraction ("gonna")',
+    message: 'Hindari "gonna" pada dokumen resmi/akademik; gunakan "going to".',
+    messageEn: 'Avoid "gonna" in formal or academic documents; use "going to".',
+    pattern: /\bgonna\b/gi,
+    suggestion: 'going to',
+  },
+  {
+    id: 'en-formal-wanna',
+    lang: 'en',
+    category: 'linter',
+    severity: 'warning',
+    title: 'Bahasa Tidak Formal (EN)',
+    titleEn: 'Informal Contraction ("wanna")',
+    message: 'Hindari "wanna" pada dokumen resmi; gunakan "want to".',
+    messageEn: 'Avoid "wanna" in formal documents; use "want to".',
+    pattern: /\bwanna\b/gi,
+    suggestion: 'want to',
+  },
+  {
+    id: 'en-formal-kinda',
+    lang: 'en',
+    category: 'linter',
+    severity: 'warning',
+    title: 'Bahasa Tidak Formal (EN)',
+    titleEn: 'Informal Word ("kinda / sorta")',
+    message: 'Ganti "kinda/sorta" dengan "somewhat" pada tulisan formal.',
+    messageEn: 'Replace "kinda/sorta" with "somewhat" in formal writing.',
+    pattern: /\b(kinda|sorta)\b/gi,
+    suggestion: 'somewhat',
+  },
+  {
+    id: 'en-formal-gotta',
+    lang: 'en',
+    category: 'linter',
+    severity: 'warning',
+    title: 'Bahasa Tidak Formal (EN)',
+    titleEn: 'Informal Word ("gotta")',
+    message: 'Ganti "gotta" dengan "must" pada dokumen resmi.',
+    messageEn: 'Replace "gotta" with "must" in formal writing.',
+    pattern: /\bgotta\b/gi,
+    suggestion: 'must',
+  },
+  {
+    id: 'en-formal-aint',
+    lang: 'en',
+    category: 'linter',
+    severity: 'warning',
+    title: 'Bahasa Tidak Formal (EN)',
+    titleEn: 'Informal Contraction ("ain\'t")',
+    message: 'Hindari "ain\'t" pada dokumen resmi; gunakan "is not".',
+    messageEn: 'Avoid "ain\'t" in formal writing; use "is not".',
+    pattern: /\bain't\b/gi,
+    suggestion: 'is not',
   },
 ];

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
-import { Maximize2, Minimize2, AlertCircle, ScanSearch } from 'lucide-react';
+import { Maximize2, Minimize2, AlertCircle, ScanSearch, Languages } from 'lucide-react';
+import { useLanguage } from './utils/i18n';
 import {
   AddonId,
   Chapter,
@@ -53,6 +54,12 @@ import {
   buildDocumentAuditReportData,
   downloadAuditReportHtml,
 } from './utils/auditReport';
+import {
+  auditThesisElements,
+  fixAllThesisElements,
+  fixThesisElement,
+  ThesisElementId,
+} from './utils/thesisElements';
 import { saveLocalBackupFile } from './utils/backup';
 import { analyzeChapterText, getDiagnosticSignature } from './engine/analyzer';
 import {
@@ -109,6 +116,12 @@ const BatchAuditModal = lazy(() =>
 const StyleGuideModal = lazy(() =>
   import('./components/StyleGuideModal').then((m) => ({ default: m.StyleGuideModal }))
 );
+const InsertDocumentModal = lazy(() =>
+  import('./components/InsertDocumentModal').then((m) => ({ default: m.InsertDocumentModal }))
+);
+const ThesisElementsModal = lazy(() =>
+  import('./components/ThesisElementsModal').then((m) => ({ default: m.ThesisElementsModal }))
+);
 
 function countWordsFromHtml(html: string): number {
   const text = html.replace(/<[^>]+>/g, ' ').trim();
@@ -117,6 +130,7 @@ function countWordsFromHtml(html: string): number {
 }
 
 export function App() {
+  const { lang, t } = useLanguage();
   const [thesis, setThesis] = useState<ThesisDocument>(() => DEFAULT_THESIS);
   const [projects, setProjects] = useState<ThesisProjectSummary[]>(() => [
     toProjectSummary(DEFAULT_THESIS),
@@ -167,6 +181,8 @@ export function App() {
   const [showCommentsModal, setShowCommentsModal] = useState(false);
   const [showBatchAuditModal, setShowBatchAuditModal] = useState(false);
   const [showStyleGuideModal, setShowStyleGuideModal] = useState(false);
+  const [showInsertModal, setShowInsertModal] = useState(false);
+  const [showThesisElementsModal, setShowThesisElementsModal] = useState(false);
   const [showTutorial, setShowTutorial] = useState<boolean>(() => {
     try {
       return localStorage.getItem('antislop_tutorial_seen_v1') !== 'true';
@@ -294,7 +310,7 @@ export function App() {
     [thesis.chapters, thesis.metadata.title]
   );
 
-  // Web Worker analysis on active chapter (profile-aware!)
+  // Web Worker analysis on active chapter (profile-aware & language-auto-detected!)
   const { result: analysis, isAnalyzing } = useThesisAnalyzer(
     activeChapter.id,
     `${activeChapter.title} ${activeChapter.subtitle ?? ''}`,
@@ -305,7 +321,8 @@ export function App() {
     allCitedKeysAcrossDoc,
     ignoredDiagnostics,
     customDictionary,
-    activeCustomRules
+    activeCustomRules,
+    lang
   );
 
   // Sync Dark Mode class on <html>
@@ -335,6 +352,7 @@ export function App() {
         chapterId: ch.id,
         chapterTitle: `${ch.title} ${ch.subtitle ?? ''}`,
         documentType: thesis.metadata.documentType,
+        uiLanguage: lang,
         plainText: htmlToPlainText(ch.content),
         references: thesis.references,
         figures: thesis.figures,
@@ -359,6 +377,7 @@ export function App() {
     ignoredDiagnostics,
     customDictionary,
     activeCustomRules,
+    lang,
   ]);
 
   const handleChangeContent = useCallback(
@@ -650,6 +669,96 @@ export function App() {
     setThesis((prev) => ({ ...prev, pendingPatches: [] }));
   }, []);
 
+  // True 1-click apply & download for Original .docx non-destructive mode
+  const handleOneClickApplyAndDownloadDocx = useCallback(
+    async (selectedDiags: DiagnosticItem[]) => {
+      if (!thesis.originalDocxBase64) return;
+      setIsApplyingPatches(true);
+      try {
+        const existing = thesis.pendingPatches ?? [];
+        const merged: PendingDocxPatch[] = [...existing];
+        for (const d of selectedDiags) {
+          if (
+            d.suggestion !== undefined &&
+            !merged.some((p) => p.matchedText === d.matchedText && p.suggestion === d.suggestion)
+          ) {
+            merged.push({
+              id: `patch-1c-${Date.now()}-${merged.length}`,
+              ruleId: d.ruleId,
+              title: d.title,
+              matchedText: d.matchedText,
+              suggestion: d.suggestion,
+            });
+          }
+        }
+        if (merged.length === 0) return;
+        const { patchedBase64, blob, appliedCount } = await applyPatchesToOriginalDocx(
+          thesis.originalDocxBase64,
+          merged
+        );
+        const updatedPlain = await extractPlainTextFromDocxBase64(patchedBase64);
+        setThesis((prev) => ({
+          ...prev,
+          originalDocxBase64: patchedBase64,
+          pendingPatches: [],
+        }));
+        setActivePlainText(updatedPlain);
+        const outName = (thesis.originalFileName || 'dokumen.docx').replace(
+          /\.docx$/i,
+          '-diperbaiki.docx'
+        );
+        saveAs(blob, outName);
+        setSaveState({
+          status: 'saved',
+          label:
+            lang === 'en'
+              ? `1-click applied ${appliedCount} fixes to original .docx`
+              : `1-klik: ${appliedCount} perbaikan diterapkan ke DOCX asli`,
+        });
+      } catch {
+        alert(
+          lang === 'en'
+            ? 'Failed to apply fixes to the original .docx XML.'
+            : 'Gagal menerapkan perbaikan ke XML dokumen asli.'
+        );
+      } finally {
+        setIsApplyingPatches(false);
+      }
+    },
+    [thesis.originalDocxBase64, thesis.originalFileName, thesis.pendingPatches, lang]
+  );
+
+  // Thesis structural elements (Daftar Isi, Daftar Gambar, Daftar Tabel, Daftar Pustaka, BAB I-V, etc.)
+  const thesisElementsMissingCount = useMemo(
+    () => auditThesisElements(thesis, lang).filter((i) => i.status !== 'ok').length,
+    [thesis, lang]
+  );
+
+  const handleFixThesisElement = useCallback(
+    (elementId: ThesisElementId) => {
+      setThesis((prev) => fixThesisElement(prev, elementId));
+      setSaveState({
+        status: 'saved',
+        label: lang === 'en' ? 'Thesis element updated' : 'Elemen skripsi diperbarui',
+      });
+    },
+    [lang]
+  );
+
+  const handleFixAllThesisElements = useCallback(
+    (elementIds: ThesisElementId[]) => {
+      setThesis((prev) => fixAllThesisElements(prev, elementIds));
+      setSaveState({
+        status: 'saved',
+        label:
+          lang === 'en'
+            ? `${elementIds.length} thesis elements fixed (1-click)`
+            : `${elementIds.length} elemen skripsi diperbaiki (1-klik)`,
+      });
+    },
+    [lang]
+  );
+
   const handleManualDocxEdits = useCallback(
     (manualPatches: PendingDocxPatch[], livePlainText: string) => {
       setActivePlainText(livePlainText);
@@ -931,6 +1040,72 @@ export function App() {
       );
     }
   }, []);
+
+  // Paste plain text directly as a brand-new document (auto-detects format & language)
+  const handlePasteTextAsNewDoc = useCallback(async (title: string, text: string) => {
+    const html = plainTextToParagraphsHtml(text);
+    const firstChapter: Chapter = {
+      id: `sec-${Date.now().toString(36)}`,
+      title: title.toUpperCase(),
+      kind: 'chapter',
+      targetWords: 500,
+      content: html,
+    };
+    const detected = detectDocumentFormat([firstChapter], title);
+    const typePatch = getMetadataPatchForDocumentType(detected.detectedType);
+    const info = DOCUMENT_TYPE_REGISTRY[detected.detectedType];
+
+    const newDoc: ThesisDocument = {
+      ...DEFAULT_THESIS,
+      id: `doc-${Date.now().toString(36)}`,
+      updatedAt: new Date().toISOString(),
+      metadata: {
+        ...DEFAULT_THESIS.metadata,
+        ...typePatch,
+        title,
+        enabledAddons: [...info.defaultAddons],
+        marginsCm:
+          detected.detectedType === 'skripsi'
+            ? { top: 4, left: 4, bottom: 3, right: 3 }
+            : { top: 2.5, left: 2.5, bottom: 2.5, right: 2.5 },
+        lineSpacing: detected.detectedType === 'skripsi' ? 1.5 : 1.15,
+      },
+      chapters: [firstChapter],
+      references: [],
+      figures: [],
+      ignoredDiagnostics: [],
+      pendingPatches: [],
+    };
+
+    const saved = await createProjectFromDocumentAsync(newDoc);
+    const updatedList = await listProjectsAsync();
+    setProjects(updatedList);
+    setThesis(saved);
+    setSnapshots([]);
+    setActiveChapterId(firstChapter.id);
+    setViewMode('editor');
+    setInspectorTab('audit');
+    setSaveState({
+      status: 'saved',
+      label: `${lang === 'en' ? 'Opened' : 'Dibuka'}: ${title}`,
+    });
+  }, [lang]);
+
+  // Paste plain text directly into active section
+  const handlePasteTextIntoActive = useCallback(
+    (text: string) => {
+      const html = plainTextToParagraphsHtml(text);
+      editorHandleRef.current?.replaceChapterHtml(html);
+      setThesis((prev) => ({
+        ...prev,
+        chapters: prev.chapters.map((ch) =>
+          ch.id === activeChapter.id ? { ...ch, content: html } : ch
+        ),
+      }));
+      setInspectorTab('audit');
+    },
+    [activeChapter.id]
+  );
 
   // Import DOCX / PDF / TXT / MD into active section with automatic format detection
   const handleImportDocx = useCallback(
@@ -1273,7 +1448,8 @@ export function App() {
             showLeftSidebar={showLeftSidebar}
             showRightInspector={showRightInspector}
             fixableCount={fixableDiagnostics.length}
-            onNewBlankDoc={() => handleCreateProject('Dokumen Baru')}
+            onNewBlankDoc={() => handleCreateProject(lang === 'en' ? 'Untitled Document' : 'Dokumen Baru')}
+            onOpenInsertModal={() => setShowInsertModal(true)}
             onOpenTemplates={() => setAddonsModalTab('templates')}
             onOpenAddons={() => setAddonsModalTab('addons')}
             onOpenFileAsNewDoc={handleOpenFileAsNewDoc}
@@ -1321,6 +1497,7 @@ export function App() {
             onOpenCommentsModal={() => setShowCommentsModal(true)}
             onOpenStyleGuideModal={() => setShowStyleGuideModal(true)}
             onOpenBatchAuditModal={() => setShowBatchAuditModal(true)}
+            onOpenThesisElementsModal={() => setShowThesisElementsModal(true)}
             editorHandleRef={editorHandleRef}
           />
         )}
@@ -1350,6 +1527,8 @@ export function App() {
             onDeleteChapter={handleDeleteChapter}
             onImportDocx={handleImportDocx}
             onImportJson={handleImportJson}
+            onOpenInsertModal={() => setShowInsertModal(true)}
+            onOpenThesisElementsModal={() => setShowThesisElementsModal(true)}
             onOpenAddons={(tab = 'templates') => setAddonsModalTab(tab)}
             onOpenAlignment={() => setShowAlignment(true)}
             onOpenSnapshots={() => setShowSnapshots(true)}
@@ -1370,12 +1549,32 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setInspectorTab('audit')}
-                  title={`Format terdeteksi: ${detection.label} (${detection.confidence}%)`}
+                  title={`${t('auditDetectedFormat')}: ${detection.label} (${detection.confidence}%)`}
                   className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#D3E3FD] text-[#041E49] text-[10px] font-semibold cursor-pointer hover:bg-[#C2D7FC]"
                 >
                   <ScanSearch className="w-3 h-3" />
                   {DOCUMENT_TYPE_REGISTRY[detection.detectedType].shortLabel}
                   <span className="font-mono opacity-80">{detection.confidence}%</span>
+                </button>
+              )}
+
+              {/* Auto-Detected Document Language Badge (independent of UI language) */}
+              {analysis?.metrics.detectedLanguage && (
+                <button
+                  type="button"
+                  onClick={() => setInspectorTab('audit')}
+                  title={t('headerDocLangTooltip')}
+                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-semibold cursor-pointer hover:bg-emerald-100"
+                >
+                  <Languages className="w-3 h-3" />
+                  {analysis.metrics.detectedLanguage === 'en'
+                    ? t('headerDocLangEn')
+                    : analysis.metrics.detectedLanguage === 'mixed'
+                      ? t('headerDocLangMixed')
+                      : t('headerDocLangId')}
+                  <span className="font-mono opacity-80">
+                    {analysis.metrics.languageConfidence ?? 100}%
+                  </span>
                 </button>
               )}
 
@@ -1390,7 +1589,7 @@ export function App() {
                         : 'text-[#444746] hover:text-[#1F1F1F]'
                     }`}
                   >
-                    Pratinjau Asli
+                    {t('headerPreviewOriginal')}
                   </button>
                   <button
                     type="button"
@@ -1401,14 +1600,14 @@ export function App() {
                         : 'text-[#444746] hover:text-[#1F1F1F]'
                     }`}
                   >
-                    Sunting Bebas
+                    {t('headerFreeEdit')}
                   </button>
                 </div>
               )}
 
               <span className="text-xs font-semibold text-[#1F1F1F] truncate">
                 {zenMode
-                  ? `${activeChapter.title} — Mode Fokus (Zen)`
+                  ? `${activeChapter.title} — ${t('headerZenModeTitle')}`
                   : thesis.metadata.title}
               </span>
             </div>
@@ -1434,11 +1633,11 @@ export function App() {
               >
                 {zenMode ? (
                   <>
-                    <Minimize2 className="w-3 h-3" /> Keluar Zen
+                    <Minimize2 className="w-3 h-3" /> {t('headerZenExit')}
                   </>
                 ) : (
                   <>
-                    <Maximize2 className="w-3 h-3" /> Zen
+                    <Maximize2 className="w-3 h-3" /> {t('headerZenEnter')}
                   </>
                 )}
               </button>
@@ -1590,6 +1789,10 @@ export function App() {
             onOpenCommentsModal={() => setShowCommentsModal(true)}
             onOpenStyleGuideModal={() => setShowStyleGuideModal(true)}
             onOpenBatchAuditModal={() => setShowBatchAuditModal(true)}
+            onOpenThesisElementsModal={() => setShowThesisElementsModal(true)}
+            thesisElementsMissingCount={thesisElementsMissingCount}
+            onOneClickApplyAndDownloadDocx={(diags) => void handleOneClickApplyAndDownloadDocx(diags)}
+            onClearPendingPatches={handleClearPendingPatches}
           />
         )}
         </div>
@@ -1680,6 +1883,37 @@ export function App() {
             customRules={activeCustomRules}
             onOpenFileInWorkspace={handleOpenFileAsNewDoc}
             onClose={() => setShowBatchAuditModal(false)}
+          />
+        )}
+
+        {/* Thesis Structural Elements Checker & 1-Click Fixer Modal */}
+        {showThesisElementsModal && (
+          <ThesisElementsModal
+            document={thesis}
+            onFixElement={handleFixThesisElement}
+            onFixAllElements={handleFixAllThesisElements}
+            onJumpToChapter={(chId) => {
+              setActiveChapterId(chId);
+              setActiveDiagnosticId(null);
+            }}
+            onClose={() => setShowThesisElementsModal(false)}
+          />
+        )}
+
+        {/* Unified Insert / Open Document Modal */}
+        {showInsertModal && (
+          <InsertDocumentModal
+            activeSectionTitle={activeChapter.title}
+            onOpenFileAsNewDoc={handleOpenFileAsNewDoc}
+            onImportFileToActive={handleImportDocx}
+            onPasteTextAsNewDoc={(title, text) => void handlePasteTextAsNewDoc(title, text)}
+            onPasteTextIntoActive={handlePasteTextIntoActive}
+            onNewBlankDoc={() =>
+              handleCreateProject(lang === 'en' ? 'Untitled Document' : 'Dokumen Baru')
+            }
+            onOpenTemplates={() => setAddonsModalTab('templates')}
+            onOpenBatchAudit={() => setShowBatchAuditModal(true)}
+            onClose={() => setShowInsertModal(false)}
           />
         )}
 

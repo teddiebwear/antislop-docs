@@ -1,11 +1,16 @@
+import type { DocumentLanguage } from '../types/thesis';
+
 /**
- * Lightweight, zero-dependency Indonesian + English Academic Spellchecker
+ * Lightweight, zero-dependency Language-Aware Indonesian + English Academic Spellchecker
  * using Damerau-Levenshtein edit distance (catches transpositions, omissions,
  * insertions, and substitutions) with conservative precision to avoid false positives.
+ *
+ * Strictly respects the detected document language ('id' | 'en' | 'mixed') so
+ * English documents never receive Indonesian typo suggestions and vice versa.
  */
 
-// Core high-frequency Indonesian + English academic words (targets for typo detection)
-const CORE_ACADEMIC_WORDS = [
+// Core high-frequency Indonesian academic words (targets for typo detection)
+const CORE_ID_WORDS = [
   // Indonesian academic & formal writing core
   'adalah', 'akibat', 'aktivitas', 'akurasi', 'algoritma', 'analisis', 'antara',
   'aplikasi', 'arsitektur', 'artikel', 'aspek', 'bahwa', 'bagaimana', 'bagian',
@@ -66,7 +71,10 @@ const CORE_ACADEMIC_WORDS = [
   'total', 'transaksi', 'transformasi', 'tujuan', 'tulisan', 'umum', 'untuk', 'upaya',
   'utama', 'validasi', 'validitas', 'variabel', 'variasi', 'versi', 'waktu', 'wawancara',
   'wilayah',
-  // Common English academic words
+];
+
+// Common English academic words (targets for English typo detection)
+const CORE_EN_WORDS = [
   'abstract', 'academic', 'accuracy', 'algorithm', 'analysis', 'application', 'approach',
   'architecture', 'article', 'available', 'background', 'baseline', 'because', 'behavior',
   'benchmark', 'between', 'citation', 'classification', 'comparison', 'complex', 'component',
@@ -96,8 +104,8 @@ const CORE_ACADEMIC_WORDS = [
   'validation', 'value', 'variable', 'variance', 'verification', 'version', 'without',
 ];
 
-// Explicit common high-confidence typo dictionary (catches tricky 1-2 edit typos instantly)
-const EXPLICIT_TYPOS: Record<string, string> = {
+// Explicit common high-confidence Indonesian typo dictionary
+const EXPLICIT_TYPOS_ID: Record<string, string> = {
   penelitan: 'penelitian',
   penelitain: 'penelitian',
   penilitian: 'penelitian',
@@ -126,10 +134,19 @@ const EXPLICIT_TYPOS: Record<string, string> = {
   singifikan: 'signifikan',
   dokumne: 'dokumen',
   dokumeen: 'dokumen',
+  pembaahasan: 'pembahasan',
+  metodolgi: 'metodologi',
+  kuesionre: 'kuesioner',
+  validai: 'validasi',
+};
+
+// Explicit common high-confidence English typo dictionary
+const EXPLICIT_TYPOS_EN: Record<string, string> = {
   teh: 'the',
   recieve: 'receive',
   seperate: 'separate',
   occured: 'occurred',
+  occurence: 'occurrence',
   definately: 'definitely',
   enviroment: 'environment',
   goverment: 'government',
@@ -140,17 +157,61 @@ const EXPLICIT_TYPOS: Record<string, string> = {
   analisys: 'analysis',
   refernce: 'reference',
   citaiton: 'citation',
+  accomodate: 'accommodate',
+  acheive: 'achieve',
+  arguement: 'argument',
+  becuase: 'because',
+  beleive: 'believe',
+  calender: 'calendar',
+  commitee: 'committee',
+  comparision: 'comparison',
+  concensus: 'consensus',
+  developement: 'development',
+  diffrent: 'different',
+  dissapear: 'disappear',
+  effeciency: 'efficiency',
+  existance: 'existence',
+  explaination: 'explanation',
+  grammer: 'grammar',
+  independant: 'independent',
+  knowlege: 'knowledge',
+  maintainance: 'maintenance',
+  managment: 'management',
+  methdology: 'methodology',
+  neccessary: 'necessary',
+  paramter: 'parameter',
+  persistant: 'persistent',
+  posible: 'possible',
+  recommand: 'recommend',
+  relavent: 'relevant',
+  resutls: 'results',
+  signficant: 'significant',
+  similiar: 'similar',
+  statisical: 'statistical',
+  succesful: 'successful',
+  tecnique: 'technique',
+  thier: 'their',
+  untill: 'until',
+  varible: 'variable',
 };
 
-const CORE_WORD_SET = new Set(CORE_ACADEMIC_WORDS);
+const CORE_ID_SET = new Set(CORE_ID_WORDS);
+const CORE_EN_SET = new Set(CORE_EN_WORDS);
+const CORE_ALL_SET = new Set([...CORE_ID_WORDS, ...CORE_EN_WORDS]);
 
-// Group core words by length for fast O(k) lookup
-const CORE_BY_LEN = new Map<number, string[]>();
-for (const w of CORE_ACADEMIC_WORDS) {
-  const list = CORE_BY_LEN.get(w.length) ?? [];
-  list.push(w);
-  CORE_BY_LEN.set(w.length, list);
+function buildLenMap(words: string[]): Map<number, string[]> {
+  const map = new Map<number, string[]>();
+  for (const w of words) {
+    const list = map.get(w.length) ?? [];
+    list.push(w);
+    map.set(w.length, list);
+  }
+  return map;
 }
+
+const CORE_ID_BY_LEN = buildLenMap(CORE_ID_WORDS);
+const CORE_EN_BY_LEN = buildLenMap(CORE_EN_WORDS);
+const CORE_ALL_BY_LEN = buildLenMap([...CORE_ID_WORDS, ...CORE_EN_WORDS]);
 
 // Common valid Indonesian/English words that are 1 edit away from core words (prevent false positives!)
 const SAFE_NEIGHBORS = new Set([
@@ -475,12 +536,30 @@ function hasValidIndonesianAffixRoot(word: string): boolean {
   if (stem.endsWith('nya') && stem.length > 6) stem = stem.slice(0, -3);
   else if (stem.endsWith('kan') && stem.length > 6) stem = stem.slice(0, -3);
   else if (stem.endsWith('an') && stem.length > 6) stem = stem.slice(0, -2);
-  if (CORE_WORD_SET.has(stem) || SAFE_NEIGHBORS.has(stem)) return true;
+  if (CORE_ID_SET.has(stem) || SAFE_NEIGHBORS.has(stem)) return true;
 
   for (const pre of ['meng', 'meny', 'mem', 'men', 'ber', 'ter', 'per', 'di', 'ke', 'se', 'pe']) {
     if (stem.startsWith(pre) && stem.length - pre.length >= 4) {
       const rest = stem.slice(pre.length);
-      if (CORE_WORD_SET.has(rest) || SAFE_NEIGHBORS.has(rest)) return true;
+      if (CORE_ID_SET.has(rest) || SAFE_NEIGHBORS.has(rest)) return true;
+    }
+  }
+  return false;
+}
+
+function hasValidEnglishInflectionRoot(word: string): boolean {
+  const suffixes = ['ing', 'ed', 'es', 's', 'ly', 'er', 'est', 'ment', 'ness'];
+  for (const suf of suffixes) {
+    if (word.endsWith(suf) && word.length - suf.length >= 4) {
+      const stem = word.slice(0, -suf.length);
+      if (
+        CORE_EN_SET.has(stem) ||
+        CORE_EN_SET.has(`${stem}e`) ||
+        SAFE_NEIGHBORS.has(stem) ||
+        SAFE_NEIGHBORS.has(`${stem}e`)
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -492,12 +571,13 @@ export interface SpellSuggestion {
 }
 
 /**
- * Checks a single lowercase word against the offline ID/EN academic lexicon.
- * Returns a typo correction if a high-confidence typo is detected, or null if valid/unknown.
+ * Checks a single word against the offline ID/EN academic lexicon matching `docLang`.
+ * Returns a typo correction in the document's language if a high-confidence typo is detected.
  */
 export function checkWordSpelling(
   rawWord: string,
-  customDictionarySet?: Set<string>
+  customDictionarySet?: Set<string>,
+  docLang: DocumentLanguage = 'mixed'
 ): SpellSuggestion | null {
   // Ignore short tokens, acronyms (ALL CAPS), capitalized proper nouns (mid-sentence), or words with digits
   if (rawWord.length < 3 || /\d/.test(rawWord)) return null;
@@ -506,8 +586,14 @@ export function checkWordSpelling(
   const lower = rawWord.toLowerCase();
   if (customDictionarySet?.has(lower)) return null;
 
-  // 1. Explicit high-confidence typo map (works even for 3-letter typos like "teh" -> "the")
-  const explicit = EXPLICIT_TYPOS[lower];
+  // 1. Explicit high-confidence typo map filtered by detected document language
+  const explicit =
+    docLang === 'id'
+      ? EXPLICIT_TYPOS_ID[lower]
+      : docLang === 'en'
+        ? EXPLICIT_TYPOS_EN[lower]
+        : EXPLICIT_TYPOS_ID[lower] ?? EXPLICIT_TYPOS_EN[lower];
+
   if (explicit) {
     const cased =
       rawWord[0] === rawWord[0].toUpperCase()
@@ -519,13 +605,22 @@ export function checkWordSpelling(
   // Only run fuzzy 1-edit check on longer lowercase words (>= 6 chars) to keep precision near 100%
   if (lower.length < 6) return null;
   if (rawWord[0] === rawWord[0].toUpperCase()) return null;
-  if (CORE_WORD_SET.has(lower) || SAFE_NEIGHBORS.has(lower)) return null;
-  if (hasValidIndonesianAffixRoot(lower)) return null;
+  if (CORE_ALL_SET.has(lower) || SAFE_NEIGHBORS.has(lower)) return null;
+  if (docLang !== 'en' && hasValidIndonesianAffixRoot(lower)) return null;
+  if (docLang !== 'id' && hasValidEnglishInflectionRoot(lower)) return null;
+
+  // Select candidate lexicon strictly matching the detected document language
+  const byLen =
+    docLang === 'id'
+      ? CORE_ID_BY_LEN
+      : docLang === 'en'
+        ? CORE_EN_BY_LEN
+        : CORE_ALL_BY_LEN;
 
   // Check Damerau-Levenshtein distance 1 against core words of length L-1, L, L+1
   const matches: string[] = [];
   for (const len of [lower.length, lower.length - 1, lower.length + 1]) {
-    const bucket = CORE_BY_LEN.get(len);
+    const bucket = byLen.get(len);
     if (!bucket) continue;
     for (const candidate of bucket) {
       // Same first letter greatly increases confidence & prevents false matches on unrelated words

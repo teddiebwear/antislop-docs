@@ -5,6 +5,7 @@ import {
   DocumentType,
   FigureItem,
   ReferenceItem,
+  UiLanguage,
 } from '../types/thesis';
 import { AnalyzePayload } from '../engine/analyzer';
 
@@ -18,7 +19,8 @@ export function useThesisAnalyzer(
   allCitedKeysAcrossDoc: string[],
   ignoredDiagnostics: string[] = [],
   customDictionary: string[] = [],
-  customRules: CustomStyleRule[] = []
+  customRules: CustomStyleRule[] = [],
+  uiLanguage: UiLanguage = 'id'
 ) {
   const workerRef = useRef<Worker | null>(null);
   const [result, setResult] = useState<AnalysisResult | null>(null);
@@ -50,6 +52,7 @@ export function useThesisAnalyzer(
         chapterId,
         chapterTitle,
         documentType,
+        uiLanguage,
         plainText,
         references,
         figures,
@@ -66,6 +69,7 @@ export function useThesisAnalyzer(
     chapterId,
     chapterTitle,
     documentType,
+    uiLanguage,
     plainText,
     references,
     figures,

@@ -18,9 +18,11 @@ import {
   Check,
   X,
   Puzzle,
+  FolderOpen,
 } from 'lucide-react';
 import { AddonId, Chapter, ChapterKind, ThesisProjectSummary } from '../types/thesis';
 import { DOCUMENT_TYPE_REGISTRY } from '../engine/detector';
+import { useLanguage } from '../utils/i18n';
 
 interface ChapterSidebarProps {
   projects: ThesisProjectSummary[];
@@ -41,6 +43,8 @@ interface ChapterSidebarProps {
   onDeleteChapter: (id: string) => void;
   onImportDocx: (file: File) => void;
   onImportJson: (file: File) => void;
+  onOpenInsertModal: () => void;
+  onOpenThesisElementsModal: () => void;
   onOpenAddons: (tab?: 'templates' | 'addons') => void;
   onOpenAlignment: () => void;
   onOpenSnapshots: () => void;
@@ -70,6 +74,8 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   onDeleteChapter,
   onImportDocx,
   onImportJson,
+  onOpenInsertModal,
+  onOpenThesisElementsModal,
   onOpenAddons,
   onOpenAlignment,
   onOpenSnapshots,
@@ -79,6 +85,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
   onResetDemo,
   isExporting,
 }) => {
+  const { t, lang } = useLanguage();
   const docxInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -130,7 +137,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             <h1 className="text-sm font-bold tracking-tight text-[#1F1F1F] leading-tight">
               AntiSlop Docs
             </h1>
-            <p className="text-[11px] text-[#5F6368]">Pemeriksa & Editor Dokumen</p>
+            <p className="text-[11px] text-[#5F6368]">{t('appSubtitle')}</p>
           </div>
         </div>
 
@@ -139,7 +146,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           <select
             value={activeProjectId}
             onChange={(e) => onSelectProject(e.target.value)}
-            title="Pilih Dokumen / Proyek"
+            title={t('sidebarSelectDoc')}
             className="flex-1 min-w-0 text-[11px] font-medium px-2 py-1 rounded-md bg-white border border-stone-200 text-stone-800 truncate focus:outline-none focus:ring-1 focus:ring-stone-400"
           >
             {projects.map((p) => {
@@ -155,7 +162,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           <button
             type="button"
             onClick={() => setCreatingProject((v) => !v)}
-            title="Buat Proyek Baru"
+            title={t('sidebarNewProject')}
             className="p-1.5 rounded-md bg-white border border-stone-200 text-stone-600 hover:text-stone-900 hover:bg-stone-50 cursor-pointer"
           >
             <FolderPlus className="w-3.5 h-3.5" />
@@ -164,7 +171,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             <button
               type="button"
               onClick={() => onDeleteProject(activeProjectId)}
-              title="Hapus Proyek Aktif"
+              title={t('sidebarDeleteProject')}
               className="p-1.5 rounded-md bg-white border border-stone-200 text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -178,14 +185,14 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
               type="text"
               value={newProjectTitle}
               onChange={(e) => setNewProjectTitle(e.target.value)}
-              placeholder="Judul proyek baru..."
+              placeholder={t('sidebarNewProjectPlaceholder')}
               autoFocus
               className="flex-1 min-w-0 text-[11px] px-2 py-1 rounded bg-white border border-stone-300 focus:outline-none"
             />
             <button
               type="submit"
               className="p-1 rounded bg-stone-900 text-white hover:bg-stone-700 cursor-pointer"
-              title="Simpan Proyek"
+              title={t('sidebarSaveProject')}
             >
               <Check className="w-3.5 h-3.5" />
             </button>
@@ -200,15 +207,33 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
         )}
       </div>
 
-      {/* Quick Tools & Add-ons Strip */}
+      {/* Primary Insert / Open Document & Quick Tools Strip */}
       <div className="px-3 pt-2.5 pb-1 space-y-1.5">
         <button
           type="button"
+          onClick={onOpenInsertModal}
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-[11px] font-semibold shadow-2xs transition-colors cursor-pointer"
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+          + {t('sidebarInsertDoc')}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenThesisElementsModal}
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-100 hover:bg-amber-200/80 text-amber-950 text-[11px] font-semibold transition-colors cursor-pointer"
+        >
+          <Layers className="w-3.5 h-3.5 text-amber-700" />
+          {lang === 'en' ? 'Thesis Elements (TOC / Refs)' : 'Elemen Skripsi (Daftar Isi…)'}
+        </button>
+
+        <button
+          type="button"
           onClick={() => onOpenAddons('templates')}
-          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#D3E3FD] hover:bg-[#C2D7FC] text-[#041E49] text-[11px] font-semibold transition-colors cursor-pointer"
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-[#D3E3FD] hover:bg-[#C2D7FC] text-[#041E49] text-[11px] font-semibold transition-colors cursor-pointer"
         >
           <Puzzle className="w-3.5 h-3.5" />
-          Template & Add-on
+          {t('sidebarTemplatesAddons')}
         </button>
 
         {(enabledAddons.includes('alignment') || enabledAddons.includes('snapshots')) && (
@@ -220,7 +245,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
                 className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/90 hover:bg-white border border-stone-200/90 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
               >
                 <Layers className="w-3.5 h-3.5 text-amber-600" />
-                Bab I ↔ V
+                {t('sidebarAlignment')}
               </button>
             )}
             {enabledAddons.includes('snapshots') && (
@@ -230,7 +255,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
                 className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/90 hover:bg-white border border-stone-200/90 text-[11px] font-medium text-stone-700 transition-colors cursor-pointer"
               >
                 <GitCompare className="w-3.5 h-3.5 text-violet-600" />
-                Versi ({snapshotCount})
+                {t('sidebarVersions', { count: snapshotCount })}
               </button>
             )}
           </div>
@@ -241,7 +266,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
       <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-1">
         <div className="flex items-center justify-between px-2 pb-1">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-            Struktur Bagian
+            {t('sidebarStructure')}
           </span>
           <div className="flex items-center gap-1">
             <input
@@ -257,8 +282,8 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             />
             <button
               type="button"
-              onClick={() => docxInputRef.current?.click()}
-              title="Impor dokumen (.docx / .pdf / .txt / .md) untuk diperiksa"
+              onClick={onOpenInsertModal}
+              title={t('sidebarImportTooltip')}
               className="p-1 rounded hover:bg-stone-300/60 text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
@@ -266,7 +291,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             <button
               type="button"
               onClick={onAddChapter}
-              title="Tambah Bagian Baru"
+              title={t('sidebarAddSectionTooltip')}
               className="p-1 rounded hover:bg-stone-300/60 text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -451,9 +476,9 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
       {/* Footer Export Actions */}
       <div className="p-3 border-t border-[#DDE3EA] bg-[#F0F4F9] space-y-2">
         <div className="flex items-center justify-between text-[11px] text-[#444746] px-1">
-          <span>Total Naskah</span>
+          <span>{t('sidebarTotalWords')}</span>
           <span className="font-mono font-semibold text-[#1F1F1F]">
-            {totalWords.toLocaleString('id-ID')} kata
+            {totalWords.toLocaleString(lang === 'en' ? 'en-US' : 'id-ID')} {t('sidebarWordsUnit')}
           </span>
         </div>
 
@@ -464,7 +489,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
-          {isExporting ? 'Membuat .docx…' : 'Ekspor Dokumen (.docx)'}
+          {isExporting ? t('sidebarExporting') : t('sidebarExportDocx')}
         </button>
 
         <div className="grid grid-cols-3 gap-1">
@@ -472,18 +497,18 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             type="button"
             onClick={onPrintPdf}
             className="flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-200 text-stone-700 text-[10px] font-medium transition-colors cursor-pointer"
-            title="Cetak / Simpan PDF"
+            title={t('filePrintPdf')}
           >
             <Printer className="w-3 h-3" />
-            PDF
+            {t('sidebarPdf')}
           </button>
           <button
             type="button"
             onClick={onExportJson}
             className="flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-200 text-stone-700 text-[10px] font-medium transition-colors cursor-pointer"
-            title="Unduh Backup JSON"
+            title={t('fileDownloadJson')}
           >
-            Backup
+            {t('sidebarBackup')}
           </button>
           <input
             ref={jsonInputRef}
@@ -500,10 +525,10 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             type="button"
             onClick={() => jsonInputRef.current?.click()}
             className="flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-200 text-stone-700 text-[10px] font-medium transition-colors cursor-pointer"
-            title="Pulihkan dari Backup JSON"
+            title={t('fileRestoreJson')}
           >
             <FileUp className="w-3 h-3" />
-            Restore
+            {t('sidebarRestore')}
           </button>
         </div>
 
@@ -513,7 +538,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
           className="w-full flex items-center justify-center gap-1.5 py-1 text-[11px] text-stone-500 hover:text-stone-800 transition-colors cursor-pointer"
         >
           <RotateCcw className="w-3 h-3" />
-          Reset Dokumen Contoh
+          {t('sidebarResetDemo')}
         </button>
       </div>
     </aside>

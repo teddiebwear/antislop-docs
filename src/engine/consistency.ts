@@ -1,4 +1,9 @@
-import type { CustomStyleRule, DiagnosticItem } from '../types/thesis';
+import type {
+  CustomStyleRule,
+  DiagnosticItem,
+  DocumentLanguage,
+  UiLanguage,
+} from '../types/thesis';
 
 /**
  * Common universal abbreviations/symbols that do not need expansion on first use.
@@ -18,7 +23,9 @@ const EXEMPT_ACRONYMS = new Set([
 
 interface VariantPair {
   id: string;
+  lang: 'id' | 'en' | 'both';
   label: string;
+  labelEn?: string;
   canonical: string;
   variants: RegExp[];
 }
@@ -26,70 +33,131 @@ interface VariantPair {
 const CONSISTENCY_VARIANT_GROUPS: VariantPair[] = [
   {
     id: 'email',
-    label: 'email / e-mail / pos-el',
+    lang: 'both',
+    label: 'email / e-mail',
     canonical: 'email',
     variants: [/\bemail\b/gi, /\be-mail\b/gi],
   },
   {
     id: 'online',
+    lang: 'both',
     label: 'online / on-line',
-    canonical: 'daring',
+    canonical: 'online',
     variants: [/\bonline\b/gi, /\bon-line\b/gi],
   },
   {
     id: 'offline',
+    lang: 'both',
     label: 'offline / off-line',
-    canonical: 'luring',
+    canonical: 'offline',
     variants: [/\boffline\b/gi, /\boff-line\b/gi],
   },
   {
     id: 'website',
+    lang: 'both',
     label: 'website / web site',
-    canonical: 'situs web',
+    canonical: 'website',
     variants: [/\bwebsite\b/gi, /\bweb\s+site\b/gi],
   },
   {
     id: 'bab-numbering',
+    lang: 'id',
     label: 'Penomoran Bab (Romawi vs Arab)',
+    labelEn: 'Chapter Numbering (Roman vs Arabic)',
     canonical: 'BAB I',
     variants: [/\bbab\s+[IVX]+\b/gi, /\bbab\s+[1-9]\d*\b/gi],
+  },
+  {
+    id: 'en-analyze',
+    lang: 'en',
+    label: 'analyze / analyse (US vs UK)',
+    canonical: 'analyze',
+    variants: [/\banalyz(?:e|ed|ing|es)\b/gi, /\banalys(?:e|ed|ing|es)\b/gi],
+  },
+  {
+    id: 'en-optimize',
+    lang: 'en',
+    label: 'optimize / optimise (US vs UK)',
+    canonical: 'optimize',
+    variants: [/\boptimiz(?:e|ed|ing|ation)\b/gi, /\boptimis(?:e|ed|ing|ation)\b/gi],
+  },
+  {
+    id: 'en-behavior',
+    lang: 'en',
+    label: 'behavior / behaviour (US vs UK)',
+    canonical: 'behavior',
+    variants: [/\bbehavior\b/gi, /\bbehaviour\b/gi],
+  },
+  {
+    id: 'en-color',
+    lang: 'en',
+    label: 'color / colour (US vs UK)',
+    canonical: 'color',
+    variants: [/\bcolor\b/gi, /\bcolour\b/gi],
+  },
+  {
+    id: 'en-center',
+    lang: 'en',
+    label: 'center / centre (US vs UK)',
+    canonical: 'center',
+    variants: [/\bcenter\b/gi, /\bcentre\b/gi],
+  },
+  {
+    id: 'en-organization',
+    lang: 'en',
+    label: 'organization / organisation (US vs UK)',
+    canonical: 'organization',
+    variants: [/\borganization\b/gi, /\borganisation\b/gi],
+  },
+  {
+    id: 'en-modeling',
+    lang: 'en',
+    label: 'modeling / modelling (US vs UK)',
+    canonical: 'modeling',
+    variants: [/\bmodeling\b/gi, /\bmodelling\b/gi],
   },
 ];
 
 /**
- * Checks terminology consistency, Indonesian EYD V currency/percent formatting,
+ * Checks terminology consistency, language-appropriate currency/percent formatting,
  * undefined acronyms on first appearance, and user-defined Custom Style Guide rules.
  */
 export function runConsistencyAndStyleChecks(
   plainText: string,
   customRules: CustomStyleRule[] = [],
-  startDiagIndex = 1000
+  startDiagIndex = 1000,
+  docLang: DocumentLanguage = 'id',
+  uiLang: UiLanguage = 'id'
 ): DiagnosticItem[] {
   const results: DiagnosticItem[] = [];
   let counter = startDiagIndex;
+  const isEnUi = uiLang === 'en';
 
   if (!plainText.trim()) return results;
 
-  // 1. EYD V Currency format: "Rp 50.000" or "Rp. 50.000" -> "Rp50.000"
-  const rpRegex = /\bRp(?:\.\s*|\s+)(\d[\d.,]*)/g;
-  let rpMatch: RegExpExecArray | null;
-  while ((rpMatch = rpRegex.exec(plainText)) !== null) {
-    results.push({
-      id: `d-cons-${++counter}`,
-      category: 'linter',
-      severity: 'warning',
-      ruleId: 'eyd-format-rupiah',
-      title: 'Format Penulisan Rupiah (EYD V)',
-      message:
-        'Menurut EYD V, lambang mata uang "Rp" ditulis serangkai tanpa tanda titik dan tanpa spasi sebelum angka.',
-      matchedText: rpMatch[0],
-      suggestion: `Rp${rpMatch[1]}`,
-      start: rpMatch.index,
-      end: rpMatch.index + rpMatch[0].length,
-    });
+  // 1. EYD V Currency format: "Rp 50.000" or "Rp. 50.000" -> "Rp50.000" (Indonesian / Mixed docs)
+  if (docLang !== 'en') {
+    const rpRegex = /\bRp(?:\.\s*|\s+)(\d[\d.,]*)/g;
+    let rpMatch: RegExpExecArray | null;
+    while ((rpMatch = rpRegex.exec(plainText)) !== null) {
+      results.push({
+        id: `d-cons-${++counter}`,
+        category: 'linter',
+        severity: 'warning',
+        ruleId: 'eyd-format-rupiah',
+        title: isEnUi ? 'Rupiah Currency Format (EYD V)' : 'Format Penulisan Rupiah (EYD V)',
+        message: isEnUi
+          ? 'Per Indonesian EYD V, write "Rp" attached directly to digits with no period or space.'
+          : 'Menurut EYD V, lambang mata uang "Rp" ditulis serangkai tanpa tanda titik dan tanpa spasi sebelum angka.',
+        matchedText: rpMatch[0],
+        suggestion: `Rp${rpMatch[1]}`,
+        start: rpMatch.index,
+        end: rpMatch.index + rpMatch[0].length,
+      });
+    }
   }
 
-  // 2. EYD V Percentage format: "95 %" -> "95%"
+  // 2. Percentage format: "95 %" -> "95%" (applies to both ID & EN)
   const pctRegex = /\b(\d+(?:[.,]\d+)?)\s+%/g;
   let pctMatch: RegExpExecArray | null;
   while ((pctMatch = pctRegex.exec(plainText)) !== null) {
@@ -98,8 +166,10 @@ export function runConsistencyAndStyleChecks(
       category: 'linter',
       severity: 'info',
       ruleId: 'eyd-format-persen',
-      title: 'Spasi Sebelum Tanda Persen (%)',
-      message: 'Tanda persen (%) ditulis melekat langsung pada angka tanpa spasi.',
+      title: isEnUi ? 'Space Before Percent Sign (%)' : 'Spasi Sebelum Tanda Persen (%)',
+      message: isEnUi
+        ? 'The percent sign (%) should follow the number directly without a space.'
+        : 'Tanda persen (%) ditulis melekat langsung pada angka tanpa spasi.',
       matchedText: pctMatch[0],
       suggestion: `${pctMatch[1]}%`,
       start: pctMatch.index,
@@ -107,8 +177,9 @@ export function runConsistencyAndStyleChecks(
     });
   }
 
-  // 3. Mixed Terminology Consistency within the same text (e.g., using both "email" and "e-mail")
+  // 3. Mixed Terminology Consistency within the same text
   for (const group of CONSISTENCY_VARIANT_GROUPS) {
+    if (group.lang !== 'both' && docLang !== 'mixed' && group.lang !== docLang) continue;
     const matchedVariants: Array<{ variantIdx: number; firstHit: RegExpExecArray }> = [];
     group.variants.forEach((re, idx) => {
       const clone = new RegExp(re.source, re.flags);
@@ -122,13 +193,18 @@ export function runConsistencyAndStyleChecks(
       // Flag the secondary variant so the writer standardizes on one form
       const second = matchedVariants[1].firstHit;
       const firstWord = matchedVariants[0].firstHit[0];
+      const groupLabel = isEnUi && group.labelEn ? group.labelEn : group.label;
       results.push({
         id: `d-cons-${++counter}`,
         category: 'style',
         severity: 'warning',
         ruleId: `cons-mixed-${group.id}`,
-        title: `Inkonsistensi Istilah (${group.label})`,
-        message: `Dokumen ini mencampur penulisan "${firstWord}" dan "${second[0]}". Gunakan satu bentuk secara konsisten di seluruh naskah.`,
+        title: isEnUi
+          ? `Inconsistent Terminology (${groupLabel})`
+          : `Inkonsistensi Istilah (${groupLabel})`,
+        message: isEnUi
+          ? `This document mixes "${firstWord}" and "${second[0]}". Pick one form consistently across the document.`
+          : `Dokumen ini mencampur penulisan "${firstWord}" dan "${second[0]}". Gunakan satu bentuk secara konsisten di seluruh naskah.`,
         matchedText: second[0],
         suggestion: firstWord,
         start: second.index,
@@ -184,8 +260,12 @@ export function runConsistencyAndStyleChecks(
             category: 'style',
             severity: 'info',
             ruleId: 'cons-acronym-first-use',
-            title: `Singkatan "${acr}" Belum Dijelaskan`,
-            message: `Singkatan "${acr}" muncul pertama kali tanpa kepanjangan. Sebaiknya tulis kepanjangannya diikuti (${acr}) pada kemunculan pertama.`,
+            title: isEnUi
+              ? `Acronym "${acr}" Not Defined`
+              : `Singkatan "${acr}" Belum Dijelaskan`,
+            message: isEnUi
+              ? `The acronym "${acr}" appears for the first time without expansion. Spell it out followed by (${acr}) on first use.`
+              : `Singkatan "${acr}" muncul pertama kali tanpa kepanjangan. Sebaiknya tulis kepanjangannya diikuti (${acr}) pada kemunculan pertama.`,
             matchedText: acr,
             start: globalIdx,
             end: globalIdx + acr.length,
@@ -213,10 +293,12 @@ export function runConsistencyAndStyleChecks(
         category: 'linter',
         severity: 'warning',
         ruleId: `custom-rule-${rule.id}`,
-        title: 'Panduan Gaya Instansi / Kustom',
+        title: isEnUi ? 'Custom Style Guide Rule' : 'Panduan Gaya Instansi / Kustom',
         message:
           rule.reason ||
-          `Gunakan "${rule.preferredTerm}" sebagai pengganti "${m[0]}" sesuai panduan gaya aktif.`,
+          (isEnUi
+            ? `Use "${rule.preferredTerm}" instead of "${m[0]}" per active style guide.`
+            : `Gunakan "${rule.preferredTerm}" sebagai pengganti "${m[0]}" sesuai panduan gaya aktif.`),
         matchedText: m[0],
         suggestion: rule.preferredTerm || undefined,
         start: m.index,

@@ -29,7 +29,12 @@ import {
   MessageSquare,
   BookCheck,
   FileSpreadsheet,
+  Languages,
+  ListChecks,
+  GraduationCap,
+  RotateCcw,
 } from 'lucide-react';
+import { formatDocumentLanguageLabel, useLanguage } from '../utils/i18n';
 import { saveAs } from 'file-saver';
 import {
   AddonId,
@@ -144,6 +149,10 @@ interface InspectorPanelProps {
   onOpenCommentsModal?: () => void;
   onOpenStyleGuideModal?: () => void;
   onOpenBatchAuditModal?: () => void;
+  onOpenThesisElementsModal?: () => void;
+  thesisElementsMissingCount?: number;
+  onOneClickApplyAndDownloadDocx?: (diags: DiagnosticItem[]) => void;
+  onClearPendingPatches?: () => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -204,7 +213,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenCommentsModal,
   onOpenStyleGuideModal,
   onOpenBatchAuditModal,
+  onOpenThesisElementsModal,
+  thesisElementsMissingCount = 0,
+  onOneClickApplyAndDownloadDocx,
+  onClearPendingPatches,
 }) => {
+  const { lang, t } = useLanguage();
+  // Manual review checklist state for Fix Queue
+  const [showManualQueue, setShowManualQueue] = useState(false);
+  const [excludedFixIds, setExcludedFixIds] = useState<Set<string>>(() => new Set());
   // Reference form states
   const [refMode, setRefMode] = useState<
     'doi' | 'scholar' | 'mendeley' | 'zotero' | 'bibtex' | 'manual'
@@ -391,21 +408,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   );
 
   const tabs = [
-    { id: 'audit' as const, label: 'Periksa', icon: Sparkles, show: true },
+    { id: 'audit' as const, label: t('tabAudit'), icon: Sparkles, show: true },
     { id: 'humanizer' as const, label: 'AI', icon: Bot, show: true },
     {
       id: 'references' as const,
-      label: 'Sitasi',
+      label: t('tabCitations'),
       icon: BookOpen,
       show: enabledAddons.includes('citations'),
     },
     {
       id: 'media' as const,
-      label: 'Media',
+      label: t('tabMedia'),
       icon: ImageIcon,
       show: enabledAddons.includes('media'),
     },
-    { id: 'format' as const, label: 'Format', icon: Sliders, show: true },
+    { id: 'format' as const, label: t('tabFormat'), icon: Sliders, show: true },
   ].filter((t) => t.show);
 
   const totalDocIssues = docAuditSummary.reduce((acc, s) => acc + s.issueCount, 0);
@@ -616,15 +633,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const categoryLabel = (cat: DiagnosticItem['category']) => {
     switch (cat) {
       case 'slop':
-        return 'AI-Slop';
+        return t('auditCatSlop');
       case 'linter':
-        return 'EYD / KBBI';
+        return t('auditCatLinter');
       case 'citation':
-        return 'Sitasi';
+        return t('auditCatCitation');
       case 'claim':
-        return 'Klaim';
+        return t('auditCatClaim');
       default:
-        return 'Gaya';
+        return t('auditCatStyle');
     }
   };
 
@@ -676,6 +693,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 {detection.label}
               </div>
 
+              {/* Detected Document Language Strip */}
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#EDF2FA]/80 border border-[#D3E3FD]">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-[#041E49]">
+                  <Languages className="w-3.5 h-3.5 text-[#0B57D0]" />
+                  {t('auditDocLanguage')}: {formatDocumentLanguageLabel(metrics?.detectedLanguage, lang)}
+                </span>
+                <span className="text-[10px] font-mono font-semibold text-[#0B57D0]">
+                  {metrics?.languageConfidence ?? 100}%
+                </span>
+              </div>
+              <p className="text-[10px] text-stone-500 leading-snug">
+                {t('auditDocLangAutoNote')}
+              </p>
+
               {detection.matchedSignals.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {detection.matchedSignals.slice(0, 3).map((sig, i) => (
@@ -714,24 +745,169 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           )}
 
-          {/* 1-Click Auto-Fix All Banner */}
-          {enabledAddons.includes('autofix') && fixableDiagnostics.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onApplyAllFixes(fixableDiagnostics)}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-            >
-              <Sparkle className="w-4 h-4" />
-              {isOriginalPreviewMode
-                ? `Antrekan Semua Perbaikan (${fixableDiagnostics.length} isu)`
-                : `Perbaiki Semua Otomatis (${fixableDiagnostics.length} isu)`}
-            </button>
-          )}
-          {isOriginalPreviewMode && queuedPatchCount > 0 && (
-            <div className="rounded-xl bg-[#D3E3FD]/60 border border-[#A8C7FA] px-3 py-2 text-[11px] text-[#041E49]">
-              <strong>{queuedPatchCount} perbaikan</strong> menunggu diterapkan ke file DOCX asli. Klik tombol <strong>Terapkan & Unduh DOCX Asli</strong> di bilah atas.
-            </div>
-          )}
+          {/* One-Click Fix Queue + Manual Review Checklist */}
+          {enabledAddons.includes('autofix') && (fixableDiagnostics.length > 0 || (isOriginalPreviewMode && queuedPatchCount > 0)) && (() => {
+            const selectedFixes = fixableDiagnostics.filter((d) => !excludedFixIds.has(d.id));
+            const allSelected = selectedFixes.length === fixableDiagnostics.length && fixableDiagnostics.length > 0;
+            const en = lang === 'en';
+            return (
+              <div className="bg-white rounded-2xl border border-[#C2D7FC] shadow-2xs p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#041E49]">
+                    <Sparkle className="w-3.5 h-3.5 text-[#0B57D0]" />
+                    {en ? 'One-Click Fix Queue' : 'Antrean Perbaikan 1-Klik'}
+                  </span>
+                  {fixableDiagnostics.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowManualQueue((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EDF2FA] hover:bg-[#D3E3FD] text-[#041E49] text-[10px] font-semibold cursor-pointer"
+                    >
+                      <ListChecks className="w-3 h-3" />
+                      {showManualQueue
+                        ? en
+                          ? 'Hide Manual'
+                          : 'Tutup Manual'
+                        : en
+                          ? `Manual Review (${selectedFixes.length}/${fixableDiagnostics.length})`
+                          : `Tinjau Manual (${selectedFixes.length}/${fixableDiagnostics.length})`}
+                    </button>
+                  )}
+                </div>
+
+                {/* Primary 1-Click Action */}
+                {isOriginalPreviewMode ? (
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      disabled={selectedFixes.length === 0 && queuedPatchCount === 0}
+                      onClick={() =>
+                        onOneClickApplyAndDownloadDocx
+                          ? onOneClickApplyAndDownloadDocx(selectedFixes)
+                          : onApplyAllFixes(selectedFixes)
+                      }
+                      className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] disabled:opacity-40 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {en
+                        ? `1-Click Fix & Download Original .docx (${selectedFixes.length + queuedPatchCount})`
+                        : `1-Klik Perbaiki & Unduh .docx Asli (${selectedFixes.length + queuedPatchCount})`}
+                    </button>
+                    {queuedPatchCount > 0 && (
+                      <div className="flex items-center justify-between text-[10px] text-[#041E49] bg-[#EDF2FA] px-2.5 py-1 rounded-lg">
+                        <span>
+                          {en
+                            ? `${queuedPatchCount} fixes already queued`
+                            : `${queuedPatchCount} perbaikan sudah di antrean`}
+                        </span>
+                        {onClearPendingPatches && (
+                          <button
+                            type="button"
+                            onClick={onClearPendingPatches}
+                            className="inline-flex items-center gap-0.5 text-red-700 hover:underline font-semibold cursor-pointer"
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={selectedFixes.length === 0}
+                    onClick={() => onApplyAllFixes(selectedFixes)}
+                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] disabled:opacity-40 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                  >
+                    <Sparkle className="w-3.5 h-3.5" />
+                    {en
+                      ? `1-Click Fix Selected (${selectedFixes.length} issues)`
+                      : `Perbaiki 1-Klik (${selectedFixes.length} isu terpilih)`}
+                  </button>
+                )}
+
+                {/* Expandable Manual Review Checklist */}
+                {showManualQueue && fixableDiagnostics.length > 0 && (
+                  <div className="pt-2 border-t border-[#DDE3EA] space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-[#5F6368]">
+                        {en
+                          ? 'Uncheck any item to skip it:'
+                          : 'Hapus centang jika ingin melewati perbaikan:'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExcludedFixIds(
+                            allSelected
+                              ? new Set(fixableDiagnostics.map((d) => d.id))
+                              : new Set()
+                          )
+                        }
+                        className="text-[#0B57D0] font-semibold hover:underline cursor-pointer"
+                      >
+                        {allSelected
+                          ? en
+                            ? 'Unselect All'
+                            : 'Batal Semua'
+                          : en
+                            ? 'Select All'
+                            : 'Pilih Semua'}
+                      </button>
+                    </div>
+                    <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5">
+                      {fixableDiagnostics.map((d) => {
+                        const checked = !excludedFixIds.has(d.id);
+                        return (
+                          <div
+                            key={d.id}
+                            className={`flex items-start justify-between gap-2 p-1.5 rounded-lg border text-[10px] ${
+                              checked
+                                ? 'bg-[#F7F9FC] border-[#DDE3EA]'
+                                : 'bg-stone-50 border-stone-200 opacity-60'
+                            }`}
+                          >
+                            <label className="flex items-start gap-1.5 min-w-0 cursor-pointer flex-1">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setExcludedFixIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(d.id)) next.delete(d.id);
+                                    else next.add(d.id);
+                                    return next;
+                                  })
+                                }
+                                className="mt-0.5 rounded border-stone-300 text-[#0B57D0] cursor-pointer"
+                              />
+                              <span className="min-w-0 truncate">
+                                <span className="line-through text-red-700 font-mono">
+                                  {d.matchedText}
+                                </span>{' '}
+                                →{' '}
+                                <span className="text-emerald-700 font-semibold font-mono">
+                                  {d.suggestion}
+                                </span>
+                              </span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => onApplyFix(d)}
+                              className="shrink-0 px-1.5 py-0.5 rounded bg-white hover:bg-[#D3E3FD] border border-[#DDE3EA] text-[#041E49] font-semibold cursor-pointer"
+                            >
+                              {t('auditApplyFix')}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           {/* Whole-Document Audit Summary + Quick Tools Strip */}
           <div className="bg-white rounded-xl border border-stone-200/90 p-2.5 space-y-2">
             <button
@@ -749,6 +925,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </button>
 
             <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-stone-100">
+              {onOpenThesisElementsModal && (
+                <button
+                  type="button"
+                  onClick={onOpenThesisElementsModal}
+                  className="col-span-2 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-bold cursor-pointer"
+                >
+                  <GraduationCap className="w-3.5 h-3.5 text-amber-700" />
+                  {lang === 'en'
+                    ? 'Thesis Elements (TOC, Figures, Tables, Refs)'
+                    : 'Elemen Skripsi (Daftar Isi, Gambar, Tabel, Pustaka)'}
+                  {thesisElementsMissingCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-amber-600 text-white text-[9px] font-mono">
+                      {thesisElementsMissingCount}
+                    </span>
+                  )}
+                </button>
+              )}
               {onDownloadAuditReport && (
                 <button
                   type="button"
@@ -824,7 +1017,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               className={`rounded-xl border p-2 ${scoreColor(metrics?.naturalnessScore ?? 100)}`}
             >
               <div className="text-[9px] font-semibold uppercase tracking-wider opacity-80">
-                Kealamian
+                {t('auditScoreNatural')}
               </div>
               <div className="text-xl font-bold font-mono mt-0.5">
                 {metrics?.naturalnessScore ?? 100}
@@ -844,7 +1037,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 {metrics?.burstinessScore ?? 75}
               </div>
               <div className="text-[9px] opacity-80 truncate">
-                ~{metrics?.avgSentenceLength ?? 0} kata
+                ~{metrics?.avgSentenceLength ?? 0} {t('sidebarWordsUnit')}
               </div>
             </div>
 
@@ -852,24 +1045,28 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               className={`rounded-xl border p-2 ${scoreColor(metrics?.lexicalDiversity ?? 80)}`}
             >
               <div className="text-[9px] font-semibold uppercase tracking-wider opacity-80">
-                Kosakata
+                {lang === 'en' ? 'Lexicon' : 'Kosakata'}
               </div>
               <div className="text-xl font-bold font-mono mt-0.5">
                 {metrics?.lexicalDiversity ?? 100}
                 <span className="text-[10px]">%</span>
               </div>
-              <div className="text-[9px] opacity-80 truncate">Keragaman</div>
+              <div className="text-[9px] opacity-80 truncate">
+                {lang === 'en' ? 'Diversity' : 'Keragaman'}
+              </div>
             </div>
           </div>
 
           {/* Readability & Fog Index Strip */}
           <div className="bg-white rounded-xl border border-stone-200/90 px-2.5 py-2 flex items-center justify-between gap-2 text-[10px]">
             <div>
-              <span className="font-semibold text-stone-700">Keterbacaan:</span>{' '}
+              <span className="font-semibold text-stone-700">{t('auditScoreReadability')}:</span>{' '}
               <span className="font-mono font-bold text-[#0B57D0]">
                 {metrics?.readabilityScore ?? 65}
               </span>{' '}
-              <span className="text-stone-500">({metrics?.readabilityLabel ?? 'Akademik Ideal'})</span>
+              <span className="text-stone-500">
+                ({metrics?.readabilityLabel ?? (lang === 'en' ? 'Ideal Academic' : 'Akademik Ideal')})
+              </span>
             </div>
             <div className="font-mono text-stone-500 shrink-0">
               Fog {metrics?.fogIndex ?? 10}
@@ -1020,11 +1217,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
             <div className="flex flex-wrap gap-1.5">
               {[
-                { key: 'slop', label: 'AI-Slop', dot: 'bg-red-500' },
-                { key: 'claim', label: 'Klaim', dot: 'bg-orange-500' },
-                { key: 'linter', label: 'EYD', dot: 'bg-amber-500' },
-                { key: 'citation', label: 'Sitasi', dot: 'bg-violet-500' },
-                { key: 'style', label: 'Gaya', dot: 'bg-sky-500' },
+                { key: 'slop', label: t('auditCatSlop'), dot: 'bg-red-500' },
+                { key: 'claim', label: t('auditCatClaim'), dot: 'bg-orange-500' },
+                { key: 'linter', label: t('auditCatLinter'), dot: 'bg-amber-500' },
+                { key: 'citation', label: t('auditCatCitation'), dot: 'bg-violet-500' },
+                { key: 'style', label: t('auditCatStyle'), dot: 'bg-sky-500' },
               ].map((item) => {
                 const enabled = enabledCategories[item.key] !== false;
                 return (

@@ -1,5 +1,8 @@
 export type CitationStyle = 'APA' | 'IEEE' | 'Harvard' | 'Chicago' | 'Vancouver';
 
+export type UiLanguage = 'id' | 'en';
+export type DocumentLanguage = 'id' | 'en' | 'mixed';
+
 export type ChapterKind = 'frontmatter' | 'chapter' | 'backmatter';
 
 export type DocumentType =
@@ -206,6 +209,8 @@ export interface AnalysisMetrics {
   citedKeys: string[];
   orphanCitations: string[];
   uncitedReferences: string[];
+  detectedLanguage?: DocumentLanguage;
+  languageConfidence?: number; // 0-100
 }
 
 export interface AnalysisResult {

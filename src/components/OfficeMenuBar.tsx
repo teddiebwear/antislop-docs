@@ -50,8 +50,10 @@ import {
   BookCheck,
   FolderSearch,
   ClipboardCheck,
+  Languages,
 } from 'lucide-react';
 import { EditorHandle } from './ThesisEditor';
+import { useLanguage } from '../utils/i18n';
 
 interface MenuItem {
   type?: 'item' | 'divider';
@@ -71,6 +73,7 @@ interface OfficeMenuBarProps {
   showRightInspector: boolean;
   fixableCount: number;
   onNewBlankDoc: () => void;
+  onOpenInsertModal: () => void;
   onOpenTemplates: () => void;
   onOpenAddons: () => void;
   onOpenFileAsNewDoc: (file: File) => void;
@@ -103,6 +106,7 @@ interface OfficeMenuBarProps {
   onOpenCommentsModal: () => void;
   onOpenStyleGuideModal: () => void;
   onOpenBatchAuditModal: () => void;
+  onOpenThesisElementsModal: () => void;
   editorHandleRef: React.MutableRefObject<EditorHandle | null>;
 }
 
@@ -113,6 +117,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
   showRightInspector,
   fixableCount,
   onNewBlankDoc,
+  onOpenInsertModal,
   onOpenTemplates,
   onOpenAddons,
   onOpenFileAsNewDoc,
@@ -145,8 +150,10 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
   onOpenCommentsModal,
   onOpenStyleGuideModal,
   onOpenBatchAuditModal,
+  onOpenThesisElementsModal,
   editorHandleRef,
 }) => {
+  const { lang, setLang, t } = useLanguage();
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
 
@@ -166,7 +173,7 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
         setOpenMenu(null);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
         e.preventDefault();
-        openFileNewRef.current?.click();
+        onOpenInsertModal();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         onQuickSaveSnapshot();
@@ -184,97 +191,102 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [onQuickSaveSnapshot, onOpenHumanizerTab, onOpenTutorial]);
+  }, [onOpenInsertModal, onQuickSaveSnapshot, onOpenHumanizerTab, onOpenTutorial]);
 
   const menus: Array<{ id: string; label: string; items: MenuItem[] }> = [
     {
       id: 'file',
-      label: 'File',
+      label: t('menuFile'),
       items: [
         {
-          label: 'Dokumen Baru (Kosong)',
+          label: t('fileInsertDocHub'),
+          shortcut: 'Ctrl+O',
+          icon: FolderOpen,
+          onClick: onOpenInsertModal,
+        },
+        {
+          label: t('fileNewBlank'),
           icon: FilePlus,
           onClick: onNewBlankDoc,
         },
         {
-          label: 'Baru dari Template (12 Format)…',
+          label: t('fileNewTemplate'),
           icon: LayoutTemplate,
           onClick: onOpenTemplates,
         },
         { type: 'divider' },
         {
-          label: 'Tambah / Buka File (.docx, .pdf, .txt, .md)…',
-          shortcut: 'Ctrl+O',
+          label: t('fileOpenNew'),
           icon: FolderOpen,
           onClick: () => openFileNewRef.current?.click(),
         },
         {
-          label: 'Batch Audit Multi-Dokumen…',
-          icon: FolderSearch,
-          onClick: onOpenBatchAuditModal,
-        },
-        {
-          label: 'Impor File ke Bagian Aktif (.docx, .pdf, .txt, .md)…',
+          label: t('fileImportActive'),
           icon: FileUp,
           onClick: () => importFileActiveRef.current?.click(),
         },
         {
-          label: 'Pulihkan Backup (.json)…',
+          label: t('fileBatchAudit'),
+          icon: FolderSearch,
+          onClick: onOpenBatchAuditModal,
+        },
+        {
+          label: t('fileRestoreJson'),
           icon: FileUp,
           onClick: () => restoreJsonRef.current?.click(),
         },
         { type: 'divider' },
         {
-          label: 'Simpan Snapshot Versi',
+          label: t('fileSaveSnapshot'),
           shortcut: 'Ctrl+S',
           icon: Save,
           onClick: onQuickSaveSnapshot,
         },
         {
-          label: 'Simpan Backup Lokal (~/.antislop-backups)',
+          label: t('fileLocalBackup'),
           icon: HardDrive,
           onClick: onRunLocalAutoBackup,
         },
         {
-          label: 'Kelola & Pulihkan Backup Lokal…',
+          label: t('fileManageBackup'),
           icon: RotateCcw,
           onClick: onOpenBackupManager,
         },
         {
-          label: 'Unduh Backup (.json)',
+          label: t('fileDownloadJson'),
           icon: Download,
           onClick: onExportJson,
         },
         { type: 'divider' },
         {
-          label: 'Ekspor ke Word (.docx)',
+          label: t('fileExportDocx'),
           icon: Download,
           onClick: onExportDocx,
         },
         {
-          label: 'Ekspor ke Markdown (.md)',
+          label: t('fileExportMd'),
           icon: FileText,
           onClick: onExportMarkdown,
         },
         {
-          label: 'Ekspor ke Teks Polos (.txt)',
+          label: t('fileExportTxt'),
           icon: FileText,
           onClick: onExportPlainText,
         },
         {
-          label: 'Ekspor Laporan Audit Kualitas (.html)',
+          label: t('fileExportReport'),
           icon: ClipboardCheck,
           onClick: onDownloadAuditReport,
         },
         {
-          label: 'Cetak / Simpan PDF…',
+          label: t('filePrintPdf'),
           shortcut: 'Ctrl+P',
           icon: Printer,
           onClick: onPrintPdf,
         },
         { type: 'divider' },
         {
-          label: 'Reset Dokumen Contoh',
+          label: t('fileResetDemo'),
           icon: RotateCcw,
           danger: true,
           onClick: onResetDemo,
@@ -283,29 +295,29 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
     },
     {
       id: 'edit',
-      label: 'Edit',
+      label: t('menuEdit'),
       items: [
         {
-          label: 'Undo',
+          label: t('editUndo'),
           shortcut: 'Ctrl+Z',
           icon: Undo2,
           onClick: () => editorHandleRef.current?.execFormat('undo'),
         },
         {
-          label: 'Redo',
+          label: t('editRedo'),
           shortcut: 'Ctrl+Y',
           icon: Redo2,
           onClick: () => editorHandleRef.current?.execFormat('redo'),
         },
         { type: 'divider' },
         {
-          label: 'Cari & Ganti…',
+          label: t('editFindReplace'),
           shortcut: 'Ctrl+F',
           icon: Search,
           onClick: () => editorHandleRef.current?.openFindReplace(),
         },
         {
-          label: 'Salin Teks Bersih',
+          label: t('editCopyClean'),
           icon: Copy,
           onClick: () => editorHandleRef.current?.copyCleanText(),
         },
@@ -313,8 +325,8 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
         {
           label:
             fixableCount > 0
-              ? `Perbaiki Semua Otomatis (${fixableCount} isu)`
-              : 'Perbaiki Semua Otomatis (Bersih)',
+              ? t('editFixAll', { count: fixableCount })
+              : t('editFixAllClean'),
           icon: Sparkle,
           disabled: fixableCount === 0,
           onClick: onFixAll,
@@ -323,81 +335,88 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
     },
     {
       id: 'view',
-      label: 'Tampilan',
+      label: t('menuView'),
       items: [
         {
-          label: 'Panel Kiri (Struktur & File)',
+          label: t('viewLeftPanel'),
           icon: PanelLeft,
           checked: showLeftSidebar && !zenMode,
           onClick: onToggleLeftSidebar,
         },
         {
-          label: 'Panel Kanan (Pemeriksa & Format)',
+          label: t('viewRightPanel'),
           icon: PanelRight,
           checked: showRightInspector && !zenMode,
           onClick: onToggleRightInspector,
         },
         {
-          label: 'Mode Fokus (Zen Mode)',
+          label: t('viewZenMode'),
           icon: Maximize2,
           checked: zenMode,
           onClick: onToggleZen,
         },
         {
-          label: 'Mode Gelap (Dark Mode)',
+          label: t('viewDarkMode'),
           icon: darkMode ? Sun : Moon,
           checked: darkMode,
           onClick: onToggleDarkMode,
         },
         { type: 'divider' },
         {
-          label: 'Perbesar Tampilan',
+          label: t('viewZoomIn'),
           icon: ZoomIn,
           onClick: () => editorHandleRef.current?.adjustZoom('in'),
         },
         {
-          label: 'Perkecil Tampilan',
+          label: t('viewZoomOut'),
           icon: ZoomOut,
           onClick: () => editorHandleRef.current?.adjustZoom('out'),
         },
         {
-          label: 'Reset Zoom (100%)',
+          label: t('viewZoomReset'),
           onClick: () => editorHandleRef.current?.adjustZoom('reset'),
         },
       ],
     },
     {
       id: 'insert',
-      label: 'Sisipkan',
+      label: t('menuInsert'),
       items: [
         {
-          label: 'Bagian / Bab Baru',
+          label: t('fileInsertDocHub'),
+          shortcut: 'Ctrl+O',
+          icon: FolderOpen,
+          onClick: onOpenInsertModal,
+        },
+        { type: 'divider' },
+        {
+          label: t('insertNewSection'),
           icon: Plus,
           onClick: onAddChapter,
         },
         {
-          label: 'Tabel Inline (3×3)',
+          label: t('insertTable'),
           icon: TableIcon,
           onClick: () => editorHandleRef.current?.execFormat('table'),
         },
         {
-          label: 'Garis Pemisah (Kop / Bagian)',
+          label: t('insertDivider'),
           icon: Minus,
           onClick: () => editorHandleRef.current?.execFormat('hr'),
         },
         {
-          label: 'Kutipan Blok',
+          label: t('insertQuote'),
           icon: Quote,
           onClick: () => editorHandleRef.current?.execFormat('blockquote'),
         },
         { type: 'divider' },
         {
-          label: 'Gambar / Tabel Terdaftar…',
+          label: t('insertMedia'),
           icon: ImageIcon,
           onClick: onOpenMediaTab,
         },
         {
-          label: 'Sitasi / Referensi…',
+          label: t('insertCitation'),
           icon: BookMarked,
           onClick: onOpenCitationTab,
         },
@@ -405,65 +424,65 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
     },
     {
       id: 'format',
-      label: 'Format',
+      label: t('menuFormat'),
       items: [
         {
-          label: 'Tebal',
+          label: t('fmtBold'),
           shortcut: 'Ctrl+B',
           icon: Bold,
           onClick: () => editorHandleRef.current?.execFormat('bold'),
         },
         {
-          label: 'Miring',
+          label: t('fmtItalic'),
           shortcut: 'Ctrl+I',
           icon: Italic,
           onClick: () => editorHandleRef.current?.execFormat('italic'),
         },
         {
-          label: 'Garis Bawah',
+          label: t('fmtUnderline'),
           shortcut: 'Ctrl+U',
           icon: Underline,
           onClick: () => editorHandleRef.current?.execFormat('underline'),
         },
         {
-          label: 'Coret (Strikethrough)',
+          label: t('fmtStrike'),
           icon: Strikethrough,
           onClick: () => editorHandleRef.current?.execFormat('strike'),
         },
         {
-          label: 'Sorot / Stabilo',
+          label: t('fmtHighlight'),
           icon: Highlighter,
           onClick: () => editorHandleRef.current?.execFormat('highlight'),
         },
         { type: 'divider' },
         {
-          label: 'Rata Kiri',
+          label: t('fmtAlignLeft'),
           icon: AlignLeft,
           onClick: () => editorHandleRef.current?.execFormat('alignLeft'),
         },
         {
-          label: 'Rata Tengah',
+          label: t('fmtAlignCenter'),
           icon: AlignCenter,
           onClick: () => editorHandleRef.current?.execFormat('alignCenter'),
         },
         {
-          label: 'Rata Kanan',
+          label: t('fmtAlignRight'),
           icon: AlignRight,
           onClick: () => editorHandleRef.current?.execFormat('alignRight'),
         },
         {
-          label: 'Rata Kiri-Kanan (Justify)',
+          label: t('fmtAlignJustify'),
           icon: AlignJustify,
           onClick: () => editorHandleRef.current?.execFormat('alignJustify'),
         },
         { type: 'divider' },
         {
-          label: 'Bersihkan Format',
+          label: t('fmtClear'),
           icon: RemoveFormatting,
           onClick: () => editorHandleRef.current?.execFormat('clearFormat'),
         },
         {
-          label: 'Pengaturan Halaman, Margin & Sampul…',
+          label: t('fmtPageSetup'),
           icon: Sliders,
           onClick: onOpenFormatTab,
         },
@@ -471,59 +490,67 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
     },
     {
       id: 'tools',
-      label: 'Alat & Add-on',
+      label: t('menuTools'),
       items: [
         {
-          label: 'Galeri Template Semua Dokumen…',
+          label: t('toolsTemplates'),
           icon: LayoutTemplate,
           onClick: onOpenTemplates,
         },
         {
-          label: 'Manajer Add-on…',
+          label: t('toolsAddons'),
           icon: Puzzle,
           onClick: onOpenAddons,
         },
         { type: 'divider' },
         {
-          label: 'Panel Pemeriksa & Auto-Detect',
+          label: t('toolsAuditPanel'),
           icon: ScanSearch,
           onClick: onOpenAuditTab,
         },
         {
-          label: 'AI Humanizer / Paraphraser',
+          label: t('toolsHumanizer'),
           shortcut: 'Ctrl+Shift+H',
           icon: Bot,
           onClick: onOpenHumanizerTab,
         },
         {
-          label: 'Matriks Konsistensi Bab I ↔ V…',
+          label:
+            lang === 'en'
+              ? 'Thesis Elements (TOC, Figures, Tables, Bibliography)…'
+              : 'Perbaikan Elemen Skripsi (Daftar Isi, Gambar, Tabel, Pustaka)…',
+          icon: BookCheck,
+          onClick: onOpenThesisElementsModal,
+        },
+        {
+          label: t('toolsAlignment'),
           icon: Layers,
           onClick: onOpenAlignment,
         },
         {
-          label: 'Riwayat Versi & Diff Revisi…',
+          label: t('toolsSnapshots'),
           icon: GitCompare,
           onClick: onOpenSnapshots,
         },
         { type: 'divider' },
         {
-          label: 'Checklist Catatan Revisi & Komentar…',
+          label: t('toolsComments'),
           icon: MessageSquare,
           onClick: onOpenCommentsModal,
         },
         {
-          label: 'Custom Style Guide & Rule Pack Instansi…',
+          label: t('toolsStyleGuide'),
           icon: BookCheck,
           onClick: onOpenStyleGuideModal,
         },
         {
-          label: 'Batch Audit Multi-Dokumen…',
+          label: t('toolsBatchAudit'),
           icon: FolderSearch,
           onClick: onOpenBatchAuditModal,
         },
         { type: 'divider' },
         {
-          label: 'Panduan & Tutorial Penggunaan…',
+          label: t('toolsTutorial'),
           shortcut: 'F1',
           icon: HelpCircle,
           onClick: onOpenTutorial,
@@ -646,42 +673,71 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
         })}
       </div>
 
-      {/* Right: Panduan + AI Humanizer + Dark Mode + Material 3 Primary Pill "+ Add File" */}
+      {/* Right: Language Toggle (ID/EN) + Guide + AI Humanizer + Dark Mode + Primary "+ Insert Document" */}
       <div className="flex items-center gap-1.5">
+        <div
+          title={t('langSwitchTooltip')}
+          className="inline-flex items-center rounded-full bg-[#E8EEF6] p-0.5 border border-[#DDE3EA]"
+        >
+          <Languages className="w-3 h-3 text-[#5F6368] ml-1.5 mr-1" />
+          <button
+            type="button"
+            onClick={() => setLang('id')}
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors cursor-pointer ${
+              lang === 'id'
+                ? 'bg-[#0B57D0] text-white shadow-2xs'
+                : 'text-[#444746] hover:text-[#1F1F1F]'
+            }`}
+          >
+            ID
+          </button>
+          <button
+            type="button"
+            onClick={() => setLang('en')}
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors cursor-pointer ${
+              lang === 'en'
+                ? 'bg-[#0B57D0] text-white shadow-2xs'
+                : 'text-[#444746] hover:text-[#1F1F1F]'
+            }`}
+          >
+            EN
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={onOpenTutorial}
-          title="Buka Panduan & Tutorial Interaktif (F1)"
+          title={t('btnGuideTitle')}
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white hover:bg-[#E8EEF6] border border-[#DDE3EA] text-[#444746] text-[11px] font-medium transition-colors cursor-pointer"
         >
           <HelpCircle className="w-3.5 h-3.5 text-[#0B57D0]" />
-          Panduan
+          {t('btnGuide')}
         </button>
         <button
           type="button"
           onClick={onOpenHumanizerTab}
-          title="Buka AI Humanizer / Paraphraser (Ctrl+Shift+H)"
+          title={t('btnHumanizerTitle')}
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EDF2FA] hover:bg-[#D3E3FD] text-[#041E49] text-[11px] font-semibold transition-colors cursor-pointer"
         >
           <Bot className="w-3.5 h-3.5 text-[#0B57D0]" />
-          AI Humanizer
+          {t('btnHumanizer')}
         </button>
         <button
           type="button"
           onClick={onToggleDarkMode}
-          title={darkMode ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
+          title={darkMode ? t('btnThemeLight') : t('btnThemeDark')}
           className="p-1.5 rounded-full hover:bg-[#E8EEF6] text-[#444746] transition-colors cursor-pointer"
         >
           {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5" />}
         </button>
         <button
           type="button"
-          onClick={() => openFileNewRef.current?.click()}
-          title="Tambah / Buka file (.docx, .pdf, .txt, .md) sebagai dokumen baru (Ctrl+O)"
+          onClick={onOpenInsertModal}
+          title={t('btnInsertDocTitle')}
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-[11px] font-semibold shadow-2xs transition-colors cursor-pointer"
         >
           <FolderOpen className="w-3.5 h-3.5" />
-          + Add File
+          + {t('btnInsertDoc')}
         </button>
       </div>
     </div>

@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeChapterText, getDiagnosticSignature } from '../src/engine/analyzer.ts';
 import { detectDocumentFormat } from '../src/engine/detector.ts';
+import { detectDocumentLanguage } from '../src/engine/languageDetector.ts';
+import { UI_TRANSLATIONS } from '../src/utils/i18n.ts';
+import { auditThesisElements, fixAllThesisElements } from '../src/utils/thesisElements.ts';
 import { DOCUMENT_TEMPLATES } from '../src/data/documentTemplates.ts';
 import {
   buildCitationOrder,
@@ -348,4 +351,121 @@ test('custom style pack import/activation and HTML audit report generator work c
   const html = renderAuditReportHtml(reportData);
   assert.ok(html.includes('Laporan Audit Kualitas Dokumen'));
   assert.ok(html.includes('Checklist Revisi: 1/1 selesai'));
+});
+
+test('document language auto-detector accurately identifies Indonesian, English, and Mixed text', () => {
+  const idRes = detectDocumentLanguage(
+    'Penelitian ini bertujuan untuk menganalisis kinerja sistem deteksi otomatis berdasarkan data pengujian yang dikumpulkan dari lapangan.'
+  );
+  assert.equal(idRes.language, 'id');
+  assert.ok(idRes.confidence >= 80);
+
+  const enRes = detectDocumentLanguage(
+    'This research evaluates the performance of an automated detection system based on experimental data collected across multiple environments.'
+  );
+  assert.equal(enRes.language, 'en');
+  assert.ok(enRes.confidence >= 80);
+
+  const mixedRes = detectDocumentLanguage(
+    'Penelitian ini menggunakan pendekatan modern untuk mengevaluasi sistem secara menyeluruh. This study demonstrates that the proposed framework improves performance across multiple benchmarks and environments.'
+  );
+  assert.equal(mixedRes.language, 'mixed');
+});
+
+test('analyzer strictly applies language-matching rules and suggestions independent of UI language', () => {
+  // English document analyzed while UI is set to Indonesian ('id')
+  const enDocWithIdUi = analyzeChapterText({
+    chapterId: 'ch-en',
+    documentType: 'makalah',
+    uiLanguage: 'id',
+    plainText:
+      'In this paper, we delve into teh system performance due to the fact that we recieve different results. We analyze the behavior and also analyse the behaviour.',
+    references: [],
+  });
+  assert.equal(enDocWithIdUi.metrics.detectedLanguage, 'en');
+  const enRules = new Map(enDocWithIdUi.diagnostics.map((d) => [d.ruleId, d]));
+  assert.equal(enRules.get('slop-en-delve')?.suggestion, 'examine');
+  assert.equal(enRules.get('en-wordy-due-to-fact')?.suggestion, 'because');
+  assert.ok(
+    enDocWithIdUi.diagnostics.some((d) => d.matchedText === 'recieve' && d.suggestion === 'receive')
+  );
+  assert.ok(
+    enDocWithIdUi.diagnostics.some((d) => d.matchedText === 'teh' && d.suggestion === 'the')
+  );
+  assert.ok(enRules.has('cons-mixed-en-analyze'));
+  // Must NOT trigger Indonesian-only rules
+  assert.equal(enRules.has('eyd-format-rupiah'), false);
+
+  // Indonesian document analyzed while UI is set to English ('en')
+  const idDocWithEnUi = analyzeChapterText({
+    chapterId: 'ch-id',
+    documentType: 'laporan',
+    uiLanguage: 'en',
+    plainText:
+      'Hasil analisa penelitan ini menunjukkan bahwa minuman teh hangat bernilai Rp 50.000 per paket di pasar lokal.',
+    references: [],
+  });
+  assert.equal(idDocWithEnUi.metrics.detectedLanguage, 'id');
+  const idRules = new Map(idDocWithEnUi.diagnostics.map((d) => [d.ruleId, d]));
+  assert.equal(idRules.get('eyd-analisa')?.suggestion, 'analisis');
+  assert.equal(idRules.get('eyd-format-rupiah')?.suggestion, 'Rp50.000');
+  assert.ok(
+    idDocWithEnUi.diagnostics.some(
+      (d) => d.matchedText === 'penelitan' && d.suggestion === 'penelitian'
+    )
+  );
+  // Valid Indonesian word "teh" (tea) must NOT be replaced with English "the"!
+  assert.equal(
+    idDocWithEnUi.diagnostics.some((d) => d.matchedText.toLowerCase() === 'teh'),
+    false
+  );
+  // Readability label reflects UI language ('en')
+  assert.ok(['Easy to Read', 'Ideal Academic', 'Dense / Technical'].includes(idDocWithEnUi.metrics.readabilityLabel));
+});
+
+test('bilingual UI_TRANSLATIONS has complete key parity between Indonesian and English', () => {
+  const idKeys = Object.keys(UI_TRANSLATIONS.id).sort();
+  const enKeys = Object.keys(UI_TRANSLATIONS.en).sort();
+  assert.deepEqual(enKeys, idKeys);
+  for (const key of idKeys) {
+    assert.ok(UI_TRANSLATIONS.id[key as keyof typeof UI_TRANSLATIONS.id].length > 0);
+    assert.ok(UI_TRANSLATIONS.en[key as keyof typeof UI_TRANSLATIONS.en].length > 0);
+  }
+});
+
+test('thesis elements auditor and 1-click fixer generates Daftar Isi, Daftar Gambar, Daftar Tabel, and Daftar Pustaka', () => {
+  const baseDoc = DOCUMENT_TEMPLATES[0].buildDocument();
+  baseDoc.references = sampleRefs;
+  baseDoc.figures = [
+    {
+      id: 'fig-1',
+      kind: 'figure',
+      chapterId: baseDoc.chapters[1]?.id ?? baseDoc.chapters[0].id,
+      caption: 'Arsitektur Sistem',
+    },
+    {
+      id: 'tab-1',
+      kind: 'table',
+      chapterId: baseDoc.chapters[1]?.id ?? baseDoc.chapters[0].id,
+      caption: 'Perbandingan Metrik',
+      tableHeaders: ['Metrik', 'Nilai'],
+      tableRows: [['F1', '95%']],
+    },
+  ];
+
+  const before = auditThesisElements(baseDoc, 'id');
+  assert.ok(before.some((i) => i.id === 'daftar_isi' && i.status === 'missing'));
+  assert.ok(before.some((i) => i.id === 'daftar_gambar' && i.status === 'missing'));
+  assert.ok(before.some((i) => i.id === 'daftar_tabel' && i.status === 'missing'));
+  assert.ok(before.some((i) => i.id === 'daftar_pustaka' && i.status === 'missing'));
+
+  const fixed = fixAllThesisElements(baseDoc);
+  const after = auditThesisElements(fixed, 'id');
+  const stillBroken = after.filter((i) => i.status !== 'ok');
+  assert.equal(stillBroken.length, 0, `Expected 0 missing/outdated items, got: ${stillBroken.map((s) => s.id).join(', ')}`);
+
+  const toc = fixed.chapters.find((c) => /daftar\s+isi/i.test(c.title));
+  const bib = fixed.chapters.find((c) => /daftar\s+pustaka/i.test(c.title));
+  assert.ok(toc?.content.includes('BAB I'));
+  assert.ok(bib?.content.includes('Zaki'));
 });
