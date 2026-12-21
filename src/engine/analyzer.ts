@@ -1,6 +1,7 @@
 import type {
   AnalysisMetrics,
   AnalysisResult,
+  CustomStyleRule,
   DiagnosticItem,
   DocumentType,
   FigureItem,
@@ -15,6 +16,7 @@ import {
 } from './rules';
 import { DOCUMENT_TYPE_REGISTRY } from './detector';
 import { checkWordSpelling } from './spellchecker';
+import { runConsistencyAndStyleChecks } from './consistency';
 
 export interface AnalyzePayload {
   chapterId: string;
@@ -26,6 +28,7 @@ export interface AnalyzePayload {
   allCitedKeysAcrossDoc?: string[];
   ignoredDiagnostics?: string[];
   customDictionary?: string[];
+  customRules?: CustomStyleRule[];
 }
 
 export function getDiagnosticSignature(ruleId: string, matchedText: string): string {
@@ -374,6 +377,16 @@ export function analyzeChapterText(payload: AnalyzePayload): AnalysisResult {
         end,
       });
     }
+  }
+
+  // 6c. Acronym First-Use, Terminology Consistency, Rupiah/% EYD V, & Custom Style Rules
+  const consistencyHits = runConsistencyAndStyleChecks(
+    plainText,
+    payload.customRules ?? [],
+    diagCounter + 500
+  );
+  for (const hit of consistencyHits) {
+    diagnostics.push(hit);
   }
 
   // 7. Compute Metrics (Word Count, Burstiness, Lexical Diversity, Naturalness)

@@ -154,7 +154,7 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
         e.preventDefault();
         setIsDragging(false);
         const file = e.dataTransfer.files?.[0];
-        if (file && /\.(docx|txt|md)$/i.test(file.name)) {
+        if (file && /\.(docx|pdf|txt|md)$/i.test(file.name)) {
           onDropDocumentFile(file);
         }
       }}
@@ -166,7 +166,7 @@ export const OriginalDocxPreview: React.FC<OriginalDocxPreviewProps> = ({
             <div className="text-sm font-semibold text-slate-900">
               Lepaskan file untuk diperiksa tanpa merusak layout asli
             </div>
-            <div className="text-xs text-slate-500 mt-1">Mendukung .docx, .txt, dan .md</div>
+            <div className="text-xs text-slate-500 mt-1">Mendukung .docx, .pdf, .txt, dan .md</div>
           </div>
         </div>
       )}

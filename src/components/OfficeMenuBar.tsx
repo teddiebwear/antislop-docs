@@ -46,6 +46,10 @@ import {
   Sun,
   HardDrive,
   HelpCircle,
+  MessageSquare,
+  BookCheck,
+  FolderSearch,
+  ClipboardCheck,
 } from 'lucide-react';
 import { EditorHandle } from './ThesisEditor';
 
@@ -95,6 +99,10 @@ interface OfficeMenuBarProps {
   onOpenTutorial: () => void;
   onOpenAlignment: () => void;
   onOpenSnapshots: () => void;
+  onDownloadAuditReport: () => void;
+  onOpenCommentsModal: () => void;
+  onOpenStyleGuideModal: () => void;
+  onOpenBatchAuditModal: () => void;
   editorHandleRef: React.MutableRefObject<EditorHandle | null>;
 }
 
@@ -133,6 +141,10 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
   onOpenTutorial,
   onOpenAlignment,
   onOpenSnapshots,
+  onDownloadAuditReport,
+  onOpenCommentsModal,
+  onOpenStyleGuideModal,
+  onOpenBatchAuditModal,
   editorHandleRef,
 }) => {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -197,6 +209,11 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
           onClick: () => openFileNewRef.current?.click(),
         },
         {
+          label: 'Batch Audit Multi-Dokumen…',
+          icon: FolderSearch,
+          onClick: onOpenBatchAuditModal,
+        },
+        {
           label: 'Impor File ke Bagian Aktif (.docx, .pdf, .txt, .md)…',
           icon: FileUp,
           onClick: () => importFileActiveRef.current?.click(),
@@ -243,6 +260,11 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
           label: 'Ekspor ke Teks Polos (.txt)',
           icon: FileText,
           onClick: onExportPlainText,
+        },
+        {
+          label: 'Ekspor Laporan Audit Kualitas (.html)',
+          icon: ClipboardCheck,
+          onClick: onDownloadAuditReport,
         },
         {
           label: 'Cetak / Simpan PDF…',
@@ -482,6 +504,22 @@ export const OfficeMenuBar: React.FC<OfficeMenuBarProps> = ({
           label: 'Riwayat Versi & Diff Revisi…',
           icon: GitCompare,
           onClick: onOpenSnapshots,
+        },
+        { type: 'divider' },
+        {
+          label: 'Checklist Catatan Revisi & Komentar…',
+          icon: MessageSquare,
+          onClick: onOpenCommentsModal,
+        },
+        {
+          label: 'Custom Style Guide & Rule Pack Instansi…',
+          icon: BookCheck,
+          onClick: onOpenStyleGuideModal,
+        },
+        {
+          label: 'Batch Audit Multi-Dokumen…',
+          icon: FolderSearch,
+          onClick: onOpenBatchAuditModal,
         },
         { type: 'divider' },
         {

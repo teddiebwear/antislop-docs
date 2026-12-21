@@ -99,27 +99,46 @@ export async function importDocxFile(file: File): Promise<ImportedDocxResult> {
 
   if (lower.endsWith('.pdf')) {
     const arrayBuffer = await file.arrayBuffer();
-    const base64 = arrayBufferToBase64(arrayBuffer);
     let extracted: { pageCount?: number; fullText?: string } | null = null;
-    for (const url of ['/api/mcp/pdf/extract', 'http://127.0.0.1:43115/api/mcp/pdf/extract']) {
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ base64, fileName: file.name }),
-        });
-        if (!res.ok) continue;
-        const ct = res.headers.get('content-type') ?? '';
-        if (!ct.includes('application/json')) continue;
-        extracted = (await res.json()) as { pageCount?: number; fullText?: string };
-        break;
-      } catch {
-        // try next
+
+    // 1. Primary: pure client-side offline extraction via unpdf (works inside .exe & offline browser)
+    try {
+      const { extractText, getDocumentProxy } = await import('unpdf');
+      const pdf = await getDocumentProxy(new Uint8Array(arrayBuffer.slice(0)));
+      const { totalPages, text } = await extractText(pdf, { mergePages: false });
+      const pages = Array.isArray(text) ? text : [String(text ?? '')];
+      const fullText = pages.map((p) => p.trim()).filter(Boolean).join('\n\n');
+      if (fullText) {
+        extracted = { pageCount: totalPages, fullText };
+      }
+    } catch {
+      // Fallback to local MCP bridge below
+    }
+
+    // 2. Fallback: local MCP HTTP bridge if running
+    if (!extracted?.fullText?.trim()) {
+      const base64 = arrayBufferToBase64(arrayBuffer);
+      for (const url of ['/api/mcp/pdf/extract', 'http://127.0.0.1:43115/api/mcp/pdf/extract']) {
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ base64, fileName: file.name }),
+          });
+          if (!res.ok) continue;
+          const ct = res.headers.get('content-type') ?? '';
+          if (!ct.includes('application/json')) continue;
+          extracted = (await res.json()) as { pageCount?: number; fullText?: string };
+          break;
+        } catch {
+          // try next
+        }
       }
     }
+
     if (!extracted || !extracted.fullText?.trim()) {
       throw new Error(
-        'Gagal mengekstrak teks PDF. Pastikan PDF berbasis teks (bukan hasil scan gambar) dan dev server / mcp:bridge aktif.'
+        'Gagal mengekstrak teks PDF. Pastikan PDF berbasis teks (bukan hasil scan gambar tanpa OCR).'
       );
     }
     const paragraphs = extracted.fullText
@@ -131,7 +150,7 @@ export async function importDocxFile(file: File): Promise<ImportedDocxResult> {
       html,
       plainText: extracted.fullText,
       fileName: file.name,
-      warnings: [`Diekstrak dari ${extracted.pageCount ?? 1} halaman PDF.`],
+      warnings: [`Diekstrak langsung secara lokal dari ${extracted.pageCount ?? 1} halaman PDF.`],
     };
   }
 

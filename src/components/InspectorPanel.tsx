@@ -26,6 +26,9 @@ import {
   Download,
   BookA,
   FileSearch,
+  MessageSquare,
+  BookCheck,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { saveAs } from 'file-saver';
 import {
@@ -44,9 +47,11 @@ import {
 import { DOCUMENT_TYPE_REGISTRY } from '../engine/detector';
 import {
   exportReferencesToBibTeX,
+  exportReferencesToRIS,
+  fetchZoteroLocalItems,
   formatReferenceEntry,
   orderReferencesForStyle,
-  parseBibTeXMultiple,
+  parseAnyReferenceFormat,
 } from '../utils/citations';
 import { computeCrossChapterSimilarity, computeTextSimilarity } from '../utils/similarity';
 import { fetchReferenceByDoi, verifyReferenceOnline } from '../utils/crossref';
@@ -132,6 +137,13 @@ interface InspectorPanelProps {
   customDictionary: string[];
   onAddCustomWord: (word: string) => void;
   onRemoveCustomWord: (word: string) => void;
+  // Audit Report, Comments, Style Guide, & Batch Audit callbacks
+  commentStats?: { open: number; total: number };
+  activeStyleRulesCount?: number;
+  onDownloadAuditReport?: () => void;
+  onOpenCommentsModal?: () => void;
+  onOpenStyleGuideModal?: () => void;
+  onOpenBatchAuditModal?: () => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -186,9 +198,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   customDictionary,
   onAddCustomWord,
   onRemoveCustomWord,
+  commentStats = { open: 0, total: 0 },
+  activeStyleRulesCount = 0,
+  onDownloadAuditReport,
+  onOpenCommentsModal,
+  onOpenStyleGuideModal,
+  onOpenBatchAuditModal,
 }) => {
   // Reference form states
-  const [refMode, setRefMode] = useState<'doi' | 'scholar' | 'mendeley' | 'bibtex' | 'manual'>('doi');
+  const [refMode, setRefMode] = useState<
+    'doi' | 'scholar' | 'mendeley' | 'zotero' | 'bibtex' | 'manual'
+  >('doi');
+  const [zoteroQuery, setZoteroQuery] = useState('');
+  const [zoteroLoading, setZoteroLoading] = useState(false);
+  const [zoteroMessage, setZoteroMessage] = useState('');
+  const [zoteroResults, setZoteroResults] = useState<ReferenceItem[]>([]);
   const [doiInput, setDoiInput] = useState('');
   const [doiLoading, setDoiLoading] = useState(false);
   const [doiMessage, setDoiMessage] = useState('');
@@ -265,6 +289,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const blob = new Blob([bib], { type: 'application/x-bibtex;charset=utf-8' });
     const safeTitle = (metadata.title || 'referensi').replace(/[^a-zA-Z0-9-_]+/g, '_');
     saveAs(blob, `${safeTitle}.bib`);
+  };
+
+  const handleExportRisFile = () => {
+    if (references.length === 0) return;
+    const ris = exportReferencesToRIS(references);
+    const blob = new Blob([ris], { type: 'application/x-research-info-systems;charset=utf-8' });
+    const safeTitle = (metadata.title || 'referensi').replace(/[^a-zA-Z0-9-_]+/g, '_');
+    saveAs(blob, `${safeTitle}.ris`);
+  };
+
+  const handleFetchZoteroDesktop = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setZoteroLoading(true);
+    setZoteroMessage('');
+    const res = await fetchZoteroLocalItems(zoteroQuery);
+    setZoteroResults(res.items);
+    setZoteroMessage(res.message ?? '');
+    setZoteroLoading(false);
   };
 
   // Per-diagnostic inline AI paraphrase state
@@ -425,9 +467,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   };
 
   const handleImportBibtexText = (raw: string) => {
-    const parsedList = parseBibTeXMultiple(raw);
+    const parsedList = parseAnyReferenceFormat(raw);
     if (parsedList.length === 0) {
-      setBibtexError('Format BibTeX tidak valid. Pastikan ada @article{Key, title={...}}.');
+      setBibtexError(
+        'Format tidak dikenali. Mendukung BibTeX (.bib), RIS (.ris), atau Zotero CSL-JSON (.json).'
+      );
       return;
     }
     onAddReferencesBatch(
@@ -688,8 +732,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <strong>{queuedPatchCount} perbaikan</strong> menunggu diterapkan ke file DOCX asli. Klik tombol <strong>Terapkan & Unduh DOCX Asli</strong> di bilah atas.
             </div>
           )}
-          {/* Whole-Document Audit Summary */}
-          <div className="bg-white rounded-xl border border-stone-200/90 p-2.5">
+          {/* Whole-Document Audit Summary + Quick Tools Strip */}
+          <div className="bg-white rounded-xl border border-stone-200/90 p-2.5 space-y-2">
             <button
               type="button"
               onClick={() => setShowDocOverview((v) => !v)}
@@ -703,6 +747,49 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 Skor {avgDocNaturalness} · {totalDocIssues} temuan
               </span>
             </button>
+
+            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-stone-100">
+              {onDownloadAuditReport && (
+                <button
+                  type="button"
+                  onClick={onDownloadAuditReport}
+                  className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-[#EDF2FA] hover:bg-[#D3E3FD] text-[#041E49] text-[10px] font-semibold cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  Laporan Audit
+                </button>
+              )}
+              {onOpenCommentsModal && (
+                <button
+                  type="button"
+                  onClick={onOpenCommentsModal}
+                  className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-[#EDF2FA] hover:bg-[#D3E3FD] text-[#041E49] text-[10px] font-semibold cursor-pointer"
+                >
+                  <MessageSquare className="w-3 h-3" />
+                  Revisi ({commentStats.total - commentStats.open}/{commentStats.total})
+                </button>
+              )}
+              {onOpenStyleGuideModal && (
+                <button
+                  type="button"
+                  onClick={onOpenStyleGuideModal}
+                  className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[10px] font-semibold cursor-pointer"
+                >
+                  <BookCheck className="w-3 h-3" />
+                  Style Guide ({activeStyleRulesCount})
+                </button>
+              )}
+              {onOpenBatchAuditModal && (
+                <button
+                  type="button"
+                  onClick={onOpenBatchAuditModal}
+                  className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[10px] font-semibold cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3 h-3" />
+                  Batch Audit
+                </button>
+              )}
+            </div>
 
             {showDocOverview && (
               <div className="mt-2 pt-2 border-t border-stone-100 space-y-1">
@@ -1225,15 +1312,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-stone-700">Gaya Sitasi</span>
               {references.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleExportBibtexFile}
-                  title="Unduh seluruh Daftar Pustaka sebagai file .bib (BibTeX)"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 hover:bg-stone-200 text-stone-700 text-[10px] font-semibold cursor-pointer"
-                >
-                  <Download className="w-3 h-3" />
-                  Ekspor .bib
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleExportBibtexFile}
+                    title="Unduh seluruh Daftar Pustaka sebagai file .bib (BibTeX)"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 hover:bg-stone-200 text-stone-700 text-[10px] font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    .bib
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportRisFile}
+                    title="Unduh seluruh Daftar Pustaka sebagai file .ris (Zotero / Mendeley / EndNote)"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 hover:bg-stone-200 text-stone-700 text-[10px] font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    .ris
+                  </button>
+                </div>
               )}
             </div>
             <div className="grid grid-cols-5 gap-0.5 rounded-lg bg-stone-100 p-0.5">
@@ -1283,13 +1381,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           )}
 
-          {/* Mode Selector: DOI / Scholar / Mendeley / BibTeX / Manual */}
-          <div className="grid grid-cols-5 gap-0.5 bg-stone-200/70 p-1 rounded-lg">
+          {/* Mode Selector: DOI / Scholar / Mendeley / Zotero / File(.bib/.ris/.json) / Manual */}
+          <div className="grid grid-cols-6 gap-0.5 bg-stone-200/70 p-1 rounded-lg">
             {[
               { id: 'doi' as const, label: 'DOI' },
               { id: 'scholar' as const, label: 'Scholar' },
               { id: 'mendeley' as const, label: 'Mendeley' },
-              { id: 'bibtex' as const, label: 'BibTeX' },
+              { id: 'zotero' as const, label: 'Zotero' },
+              { id: 'bibtex' as const, label: 'Bib/RIS' },
               { id: 'manual' as const, label: 'Manual' },
             ].map((m) => (
               <button
@@ -1304,6 +1403,74 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </button>
             ))}
           </div>
+
+          {refMode === 'zotero' && (
+            <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-stone-700">
+                  Zotero Desktop (Port 23119) / File Zotero
+                </span>
+                <button
+                  type="button"
+                  onClick={() => bibFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  Impor .ris/.json
+                </button>
+              </div>
+              <form onSubmit={handleFetchZoteroDesktop} className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={zoteroQuery}
+                  onChange={(e) => setZoteroQuery(e.target.value)}
+                  placeholder="Cari pustaka Zotero lokal (kosongkan = terbaru)..."
+                  className="flex-1 min-w-0 text-xs px-2.5 py-1.5 rounded-md border border-stone-200"
+                />
+                <button
+                  type="submit"
+                  disabled={zoteroLoading}
+                  className="px-3 py-1.5 rounded-lg bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-semibold cursor-pointer"
+                >
+                  {zoteroLoading ? '...' : 'Ambil'}
+                </button>
+              </form>
+              {zoteroMessage && (
+                <div className="text-[11px] text-stone-600 leading-snug">{zoteroMessage}</div>
+              )}
+              {zoteroResults.length > 0 && (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onAddReferencesBatch(zoteroResults)}
+                    className="w-full py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    + Impor Semua ({zoteroResults.length} referensi)
+                  </button>
+                  {zoteroResults.map((zr) => (
+                    <div
+                      key={zr.id}
+                      className="p-2 rounded-lg border border-stone-200 flex items-start justify-between gap-2 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-stone-800 truncate">{zr.title}</div>
+                        <div className="text-[10px] text-stone-500 truncate">
+                          {zr.authors} ({zr.year})
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onAddReference(zr)}
+                        className="shrink-0 px-2 py-0.5 rounded bg-stone-900 text-white text-[10px] font-medium cursor-pointer"
+                      >
+                        + Tambah
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {(refMode === 'scholar' || refMode === 'mendeley') && (
             <McpCitationPanel
@@ -1353,12 +1520,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-stone-700">
-                  Tempel 1 atau Banyak Entri BibTeX
+                  Tempel BibTeX / RIS / Zotero CSL-JSON
                 </span>
                 <input
                   ref={bibFileInputRef}
                   type="file"
-                  accept=".bib,.txt"
+                  accept=".bib,.ris,.json,.csljson,.txt"
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -1372,7 +1539,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded bg-stone-100 hover:bg-stone-200 text-stone-700 cursor-pointer"
                 >
                   <Upload className="w-3 h-3" />
-                  Impor .bib
+                  Impor .bib/.ris/.json
                 </button>
               </div>
               <textarea

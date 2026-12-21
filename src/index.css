@@ -2,9 +2,12 @@
 
 @layer base {
   body {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
     background-color: #eff3f8;
     color: #1f1f1f;
+  }
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
   }
 }
 
@@ -243,20 +246,49 @@
   background: #b5b0a4;
 }
 
-/* Dark Mode Theme (never applied during @media print) */
+/* Material 3 Dark Mode Theme (never applied during @media print) */
 html.dark-theme body {
   background-color: #0f1419;
   color: #e6edf3;
+}
+
+/* Keep physical DOCX A4 paper crisp white with dark ink even in Dark Mode */
+html.dark-theme .docx-preview-host .docx-wrapper > section.antislop-docx-page {
+  background: #ffffff !important;
+  color: #111111 !important;
 }
 
 html.dark-theme .bg-\[\#F7F9FC\],
 html.dark-theme .bg-\[\#F0F4F9\],
 html.dark-theme .bg-\[\#EDF2FA\],
 html.dark-theme .bg-\[\#F4F3EE\],
+html.dark-theme .bg-\[\#EFECE5\],
+html.dark-theme .bg-\[\#FAF9F6\],
 html.dark-theme .bg-stone-50,
-html.dark-theme .bg-stone-100 {
+html.dark-theme .bg-stone-100,
+html.dark-theme .bg-stone-200\/70,
+html.dark-theme .bg-stone-200\/80 {
   background-color: #161b22 !important;
   color: #e6edf3;
+}
+
+html.dark-theme .bg-\[\#E8EEF6\],
+html.dark-theme .bg-\[\#D3E3FD\],
+html.dark-theme .bg-\[\#D3E3FD\]\/80,
+html.dark-theme .bg-\[\#D3E3FD\]\/60 {
+  background-color: #1e3a5f !important;
+  color: #dbeafe !important;
+}
+
+html.dark-theme .text-\[\#041E49\] {
+  color: #dbeafe !important;
+}
+
+html.dark-theme .hover\:bg-amber-50:hover,
+html.dark-theme .hover\:bg-\[\#E8EEF6\]:hover,
+html.dark-theme .hover\:bg-\[\#E1E9F4\]:hover,
+html.dark-theme .hover\:bg-stone-100:hover {
+  background-color: #21262d !important;
 }
 
 html.dark-theme .bg-\[\#E9EEF6\] {

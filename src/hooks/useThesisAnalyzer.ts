@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { AnalysisResult, DocumentType, FigureItem, ReferenceItem } from '../types/thesis';
+import {
+  AnalysisResult,
+  CustomStyleRule,
+  DocumentType,
+  FigureItem,
+  ReferenceItem,
+} from '../types/thesis';
 import { AnalyzePayload } from '../engine/analyzer';
 
 export function useThesisAnalyzer(
@@ -11,7 +17,8 @@ export function useThesisAnalyzer(
   figures: FigureItem[],
   allCitedKeysAcrossDoc: string[],
   ignoredDiagnostics: string[] = [],
-  customDictionary: string[] = []
+  customDictionary: string[] = [],
+  customRules: CustomStyleRule[] = []
 ) {
   const workerRef = useRef<Worker | null>(null);
   const [result, setResult] = useState<AnalysisResult | null>(null);
@@ -49,6 +56,7 @@ export function useThesisAnalyzer(
         allCitedKeysAcrossDoc,
         ignoredDiagnostics,
         customDictionary,
+        customRules,
       };
       workerRef.current?.postMessage(payload);
     }, 150);
@@ -64,6 +72,7 @@ export function useThesisAnalyzer(
     allCitedKeysAcrossDoc,
     ignoredDiagnostics,
     customDictionary,
+    customRules,
   ]);
 
   return { result, isAnalyzing };

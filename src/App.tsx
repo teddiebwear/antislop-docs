@@ -4,11 +4,13 @@ import { Maximize2, Minimize2, AlertCircle, ScanSearch } from 'lucide-react';
 import {
   AddonId,
   Chapter,
+  CustomStylePack,
   DiagnosticItem,
   DocumentType,
   FigureItem,
   PendingDocxPatch,
   ReferenceItem,
+  ReviewComment,
   ThesisDocument,
   ThesisMetadata,
   ThesisProjectSummary,
@@ -42,6 +44,15 @@ import {
 import { buildAlignmentReport } from './utils/alignment';
 import { htmlToPlainText } from './utils/diff';
 import { loadCustomDictionary, saveCustomDictionary } from './utils/customDictionary';
+import {
+  getActiveCustomRules,
+  loadStylePacks,
+  saveStylePacks,
+} from './utils/customStyleGuide';
+import {
+  buildDocumentAuditReportData,
+  downloadAuditReportHtml,
+} from './utils/auditReport';
 import { saveLocalBackupFile } from './utils/backup';
 import { analyzeChapterText, getDiagnosticSignature } from './engine/analyzer';
 import {
@@ -89,6 +100,15 @@ const BackupModal = lazy(() =>
 const TutorialModal = lazy(() =>
   import('./components/TutorialModal').then((m) => ({ default: m.TutorialModal }))
 );
+const ReviewCommentsModal = lazy(() =>
+  import('./components/ReviewCommentsModal').then((m) => ({ default: m.ReviewCommentsModal }))
+);
+const BatchAuditModal = lazy(() =>
+  import('./components/BatchAuditModal').then((m) => ({ default: m.BatchAuditModal }))
+);
+const StyleGuideModal = lazy(() =>
+  import('./components/StyleGuideModal').then((m) => ({ default: m.StyleGuideModal }))
+);
 
 function countWordsFromHtml(html: string): number {
   const text = html.replace(/<[^>]+>/g, ' ').trim();
@@ -118,6 +138,7 @@ export function App() {
     nonce: number;
   } | null>(null);
   const [customDictionary, setCustomDictionary] = useState<string[]>(() => loadCustomDictionary());
+  const [stylePacks, setStylePacks] = useState<CustomStylePack[]>(() => loadStylePacks());
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('antislop_dark_mode_v1') === 'true';
@@ -143,6 +164,9 @@ export function App() {
   const [showAlignment, setShowAlignment] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
+  const [showCommentsModal, setShowCommentsModal] = useState(false);
+  const [showBatchAuditModal, setShowBatchAuditModal] = useState(false);
+  const [showStyleGuideModal, setShowStyleGuideModal] = useState(false);
   const [showTutorial, setShowTutorial] = useState<boolean>(() => {
     try {
       return localStorage.getItem('antislop_tutorial_seen_v1') !== 'true';
@@ -262,6 +286,7 @@ export function App() {
 
   const ignoredDiagnostics = thesis.ignoredDiagnostics ?? [];
   const enabledAddons = thesis.metadata.enabledAddons ?? DEFAULT_THESIS.metadata.enabledAddons;
+  const activeCustomRules = useMemo(() => getActiveCustomRules(stylePacks), [stylePacks]);
 
   // Live Auto-Detect Document Format across all sections
   const detection = useMemo(
@@ -279,7 +304,8 @@ export function App() {
     thesis.figures,
     allCitedKeysAcrossDoc,
     ignoredDiagnostics,
-    customDictionary
+    customDictionary,
+    activeCustomRules
   );
 
   // Sync Dark Mode class on <html>
@@ -315,6 +341,7 @@ export function App() {
         allCitedKeysAcrossDoc,
         ignoredDiagnostics,
         customDictionary,
+        customRules: activeCustomRules,
       });
       return {
         chapterId: ch.id,
@@ -331,6 +358,7 @@ export function App() {
     allCitedKeysAcrossDoc,
     ignoredDiagnostics,
     customDictionary,
+    activeCustomRules,
   ]);
 
   const handleChangeContent = useCallback(
@@ -473,6 +501,53 @@ export function App() {
       saveCustomDictionary(prev.filter((w) => w.toLowerCase() !== word.toLowerCase()))
     );
   }, []);
+
+  const handleUpdateStylePacks = useCallback((next: CustomStylePack[]) => {
+    setStylePacks(saveStylePacks(next));
+  }, []);
+
+  const handleAddComment = useCallback(
+    (draft: Omit<ReviewComment, 'id' | 'createdAt'>) => {
+      const item: ReviewComment = {
+        ...draft,
+        id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: new Date().toISOString(),
+      };
+      setThesis((prev) => ({
+        ...prev,
+        comments: [item, ...(prev.comments ?? [])],
+      }));
+    },
+    []
+  );
+
+  const handleToggleResolveComment = useCallback((id: string) => {
+    setThesis((prev) => ({
+      ...prev,
+      comments: (prev.comments ?? []).map((c) =>
+        c.id === id ? { ...c, resolved: !c.resolved } : c
+      ),
+    }));
+  }, []);
+
+  const handleDeleteComment = useCallback((id: string) => {
+    setThesis((prev) => ({
+      ...prev,
+      comments: (prev.comments ?? []).filter((c) => c.id !== id),
+    }));
+  }, []);
+
+  const handleDownloadAuditReport = useCallback(() => {
+    const reportData = buildDocumentAuditReportData(
+      thesis,
+      detection,
+      customDictionary,
+      activeCustomRules,
+      thesis.originalDocxBase64 ? activePlainText : undefined
+    );
+    downloadAuditReportHtml(reportData);
+    setSaveState({ status: 'saved', label: 'Laporan Audit (.html) diunduh' });
+  }, [thesis, detection, customDictionary, activeCustomRules, activePlainText]);
 
   const handleRunLocalAutoBackup = useCallback(async () => {
     const res = await saveLocalBackupFile(thesis);
@@ -848,8 +923,12 @@ export function App() {
         status: 'saved',
         label: `Dibuka (${info.shortLabel}): ${imported.fileName}`,
       });
-    } catch {
-      alert('Gagal membuka file. Pastikan file .docx/.txt/.md tidak rusak atau terenkripsi.');
+    } catch (err) {
+      alert(
+        err instanceof Error
+          ? err.message
+          : 'Gagal membuka file. Pastikan file .docx/.pdf/.txt/.md tidak rusak atau terenkripsi.'
+      );
     }
   }, []);
 
@@ -887,8 +966,12 @@ export function App() {
             });
           },
         });
-      } catch {
-        alert('Gagal membaca file dokumen. Pastikan file .docx/.txt/.md tidak rusak atau terenkripsi.');
+      } catch (err) {
+        alert(
+          err instanceof Error
+            ? err.message
+            : 'Gagal membaca file dokumen. Pastikan file .docx/.pdf/.txt/.md tidak rusak atau terenkripsi.'
+        );
       }
     },
     [activeChapter.title, handleApplyDetectedFormat]
@@ -1234,6 +1317,10 @@ export function App() {
             onOpenTutorial={() => setShowTutorial(true)}
             onOpenAlignment={() => setShowAlignment(true)}
             onOpenSnapshots={() => setShowSnapshots(true)}
+            onDownloadAuditReport={handleDownloadAuditReport}
+            onOpenCommentsModal={() => setShowCommentsModal(true)}
+            onOpenStyleGuideModal={() => setShowStyleGuideModal(true)}
+            onOpenBatchAuditModal={() => setShowBatchAuditModal(true)}
             editorHandleRef={editorHandleRef}
           />
         )}
@@ -1410,19 +1497,7 @@ export function App() {
                   onClearPendingPatches={handleClearPendingPatches}
                   onDropDocumentFile={handleOpenFileAsNewDoc}
                 />
-                {/* Interactive In-App Tutorial / Walkthrough Modal */}
-        {showTutorial && (
-          <TutorialModal
-            onClose={() => setShowTutorial(false)}
-            onJumpToTab={(tab) => {
-              setShowRightInspector(true);
-              setInspectorTab(tab);
-            }}
-            onOpenTemplates={() => setAddonsModalTab('templates')}
-            onOpenBackups={() => setShowBackupModal(true)}
-          />
-        )}
-      </Suspense>
+              </Suspense>
             ) : (
               <ThesisEditor
                 projectId={thesis.id}
@@ -1506,6 +1581,15 @@ export function App() {
             customDictionary={customDictionary}
             onAddCustomWord={handleAddCustomWord}
             onRemoveCustomWord={handleRemoveCustomWord}
+            commentStats={{
+              open: (thesis.comments ?? []).filter((c) => !c.resolved).length,
+              total: (thesis.comments ?? []).length,
+            }}
+            activeStyleRulesCount={activeCustomRules.length}
+            onDownloadAuditReport={handleDownloadAuditReport}
+            onOpenCommentsModal={() => setShowCommentsModal(true)}
+            onOpenStyleGuideModal={() => setShowStyleGuideModal(true)}
+            onOpenBatchAuditModal={() => setShowBatchAuditModal(true)}
           />
         )}
         </div>
@@ -1571,6 +1655,44 @@ export function App() {
             }}
             onOpenTemplates={() => setAddonsModalTab('templates')}
             onOpenBackups={() => setShowBackupModal(true)}
+          />
+        )}
+
+        {/* Checklist Catatan Revisi & Komentar Modal */}
+        {showCommentsModal && (
+          <ReviewCommentsModal
+            chapters={thesis.chapters}
+            activeChapterId={activeChapter.id}
+            selectedQuote={editorSelection?.text}
+            comments={thesis.comments ?? []}
+            onAddComment={handleAddComment}
+            onToggleResolve={handleToggleResolveComment}
+            onDeleteComment={handleDeleteComment}
+            onJumpToChapter={(chId) => setActiveChapterId(chId)}
+            onClose={() => setShowCommentsModal(false)}
+          />
+        )}
+
+        {/* Batch Audit Multi-Dokumen Modal */}
+        {showBatchAuditModal && (
+          <BatchAuditModal
+            customDictionary={customDictionary}
+            customRules={activeCustomRules}
+            onOpenFileInWorkspace={handleOpenFileAsNewDoc}
+            onClose={() => setShowBatchAuditModal(false)}
+          />
+        )}
+
+        {/* Custom Style Guide & Rule Pack Modal */}
+        {showStyleGuideModal && (
+          <StyleGuideModal
+            packs={stylePacks}
+            onUpdatePacks={handleUpdateStylePacks}
+            onApplyFormatPatch={(patch) => {
+              handleUpdateMetadata(patch);
+              setSaveState({ status: 'saved', label: 'Format Style Guide diterapkan' });
+            }}
+            onClose={() => setShowStyleGuideModal(false)}
           />
         )}
       </Suspense>

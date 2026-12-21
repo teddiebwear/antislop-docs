@@ -258,7 +258,7 @@ export const ChapterSidebar: React.FC<ChapterSidebarProps> = ({
             <button
               type="button"
               onClick={() => docxInputRef.current?.click()}
-              title="Impor dokumen (.docx / .txt / .md) untuk diperiksa"
+              title="Impor dokumen (.docx / .pdf / .txt / .md) untuk diperiksa"
               className="p-1 rounded hover:bg-stone-300/60 text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />

@@ -56,6 +56,7 @@ export function normalizeThesisDocument(
     figures: Array.isArray(parsed.figures) ? parsed.figures : fallback.figures,
     references: Array.isArray(parsed.references) ? parsed.references : fallback.references,
     chapters: parsed.chapters,
+    comments: Array.isArray(parsed.comments) ? parsed.comments : [],
     ignoredDiagnostics: Array.isArray(parsed.ignoredDiagnostics)
       ? parsed.ignoredDiagnostics
       : [],

@@ -30,14 +30,17 @@ Aplikasi **local-first** untuk **memeriksa, memperbaiki otomatis secara non-dest
   - **Nada Formal** (kata santai seperti `gak/nggak`, `banget`, `bikin`, `kayak`, `udah`, `gimana`) khusus dokumen resmi.
   - **Radar Klaim Tanpa Sitasi** (aktif otomatis pada Skripsi/Makalah) + tombol **Abaikan (Ignore)** per temuan.
 
-### 4. Pusat Add-on Modular & Galeri 12 Template
+### 4. Pusat Add-on Modular, Batch Audit & Custom Style Guide
 - **Galeri Template Semua Dokumen**: 12 template siap pakai (buat sebagai dokumen baru atau terapkan ke dokumen aktif).
-- **8 Add-on yang Bisa Diaktifkan/Dinonaktifkan**: *Galeri Template*, *Auto-Detect Format*, *Perbaikan Otomatis (Fix All)*, *Manajer Sitasi & Verifikasi DOI Crossref (APA/IEEE + Batch BibTeX)*, *Gambar/Tabel & Rujukan Silang*, *Matriks Konsistensi Bab I ↔ V*, *Snapshot Versi & Diff*, dan *Pomodoro*.
+- **Konsistensi Istilah, Singkatan & Format Angka EYD V**: Mendeteksi singkatan tanpa kepanjangan pada kemunculan pertama, variasi ejaan campuran (`email` vs `e-mail`, `online` vs `on-line`), serta format Rupiah/persen (`Rp50.000`, `95%`).
+- **Custom Style Guide & Rule Pack Instansi**: Paket aturan istilah khusus kampus/perusahaan (impor & ekspor `.json`) lengkap dengan preset format huruf dan margin.
+- **Batch Audit Multi-Dokumen & Laporan Audit (`.html`)**: Periksa banyak file (`.docx`, `.pdf`, `.txt`, `.md`) sekaligus dengan rekap `.csv`, serta unduh Laporan Audit Kualitas mandiri siap cetak.
+- **Checklist Catatan Revisi & Integrasi Sitasi Lengkap**: Pencatat revisi dosen/atasan per bagian, verifikasi DOI Crossref, **Google Scholar MCP**, **Mendeley MCP**, **Zotero Desktop (port 23119)**, serta impor/ekspor `.bib`, `.ris`, dan `.csljson`.
 
 ### 5. Penyimpanan Local-First & Impor/Ekspor Multi-Format
-- **IndexedDB + Multi-Proyek** + **Backup & Restore JSON**.
-- **Impor**: `.docx`, `.txt`, `.md`, `.json`.
-- **Ekspor**: `.docx` (A4, sampul/daftar isi/daftar pustaka opsional, tabel inline & rasio gambar terjaga), **Cetak PDF** (sinkron dengan pengaturan Format), **Markdown (`.md`)**, dan **Teks Polos (`.txt`)**.
+- **IndexedDB + Multi-Proyek** + **Backup & Restore JSON** + **Mode Gelap (Material 3 Dark Mode)**.
+- **Impor**: `.docx`, `.pdf` (100% lokal via `unpdf`), `.txt`, `.md`, `.json`.
+- **Ekspor**: `.docx` (A4, sampul/daftar isi/daftar pustaka opsional, tabel inline & rasio gambar terjaga), **Laporan Audit (`.html`)**, **Cetak PDF** (sinkron dengan pengaturan Format), **Markdown (`.md`)**, dan **Teks Polos (`.txt`)**.
 
 ---
 

@@ -2,7 +2,7 @@
   "name": "antislop-docs",
   "description": "Alat pemeriksa, perbaikan otomatis non-destruktif, dan editor local-first untuk semua jenis dokumen (Skripsi, Laporan, Berita Acara, Notulen, Surat, Proposal, SOP, Kontrak, CV).",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,6 +13,7 @@
     "mcp:mendeley": "node dist-mcp/mendeley/server.js",
     "mcp:bridge": "node dist-mcp/bridge/server.js",
     "mendeley:auth": "node dist-mcp/mendeley/auth.js",
+    "pretest": "npm run build:mcp",
     "test": "node --import ./tests/ts-resolve.mjs --test tests/*.test.ts",
     "preview": "vite preview",
     "tauri": "tauri",

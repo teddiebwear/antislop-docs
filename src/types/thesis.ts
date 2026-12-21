@@ -109,6 +109,35 @@ export interface PendingDocxPatch {
   occurrenceIndex?: number; // 0-based occurrence index; undefined = first match, -1 = all matches
 }
 
+export interface ReviewComment {
+  id: string;
+  chapterId: string;
+  quotedText?: string;
+  authorLabel: string; // e.g. "Dosen Pembimbing", "Atasan / Reviewer", "Catatan Pribadi"
+  note: string;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface CustomStyleRule {
+  id: string;
+  wrongTerm: string;
+  preferredTerm: string;
+  reason: string;
+  caseSensitive?: boolean;
+}
+
+export interface CustomStylePack {
+  id: string;
+  name: string;
+  institution: string;
+  description: string;
+  enabled: boolean;
+  rules: CustomStyleRule[];
+  requiredPhrases?: string[];
+  formatPatch?: Partial<ThesisMetadata>;
+}
+
 export interface ThesisDocument {
   id: string;
   updatedAt: string;
@@ -116,6 +145,7 @@ export interface ThesisDocument {
   chapters: Chapter[];
   references: ReferenceItem[];
   figures: FigureItem[];
+  comments?: ReviewComment[];
   ignoredDiagnostics?: string[]; // keys like "ruleId::matchedText"
   originalDocxBase64?: string; // preserved original .docx binary for non-destructive checking
   originalFileName?: string;

@@ -5,10 +5,23 @@ import { detectDocumentFormat } from '../src/engine/detector.ts';
 import { DOCUMENT_TEMPLATES } from '../src/data/documentTemplates.ts';
 import {
   buildCitationOrder,
+  exportReferencesToRIS,
   orderReferencesForStyle,
+  parseAnyReferenceFormat,
   parseBibTeXMultiple,
+  parseCSLJsonMultiple,
+  parseRISMultiple,
   resolveCitationsInText,
 } from '../src/utils/citations.ts';
+import {
+  BUILTIN_STYLE_PACKS,
+  getActiveCustomRules,
+  parseImportedStylePackJson,
+} from '../src/utils/customStyleGuide.ts';
+import {
+  buildDocumentAuditReportData,
+  renderAuditReportHtml,
+} from '../src/utils/auditReport.ts';
 import { computeWordDiff, htmlToPlainText } from '../src/utils/diff.ts';
 import { computeNumberedFigures, resolveFigureRefsInText } from '../src/utils/figures.ts';
 import { parseImportedThesisJson } from '../src/utils/storage.ts';
@@ -216,4 +229,123 @@ test('universal checker flags pleonasme, punctuation spacing, and formal tone on
     references: [],
   });
   assert.ok(skripsiRes.diagnostics.some((d) => d.ruleId === 'claim-needs-citation'));
+});
+
+test('consistency & acronym checker flags Rupiah/percent formatting, mixed variants, undefined acronyms, and custom style rules', () => {
+  const res = analyzeChapterText({
+    chapterId: 'ch-1',
+    documentType: 'laporan',
+    plainText:
+      'Anggaran sebesar Rp 50.000 mencapai 95 % untuk sistem SIAKAD. Kirim email atau e-mail kepada customer.',
+    references: [],
+    customRules: [
+      {
+        id: 'cust-1',
+        wrongTerm: 'customer',
+        preferredTerm: 'pelanggan',
+        reason: 'Gunakan istilah baku pelanggan.',
+      },
+    ],
+  });
+
+  const ruleIds = new Set(res.diagnostics.map((d) => d.ruleId));
+  assert.ok(ruleIds.has('eyd-format-rupiah'));
+  assert.ok(ruleIds.has('eyd-format-persen'));
+  assert.ok(ruleIds.has('cons-mixed-email'));
+  assert.ok(ruleIds.has('cons-acronym-first-use'));
+  assert.ok(ruleIds.has('custom-rule-cust-1'));
+
+  const rpHit = res.diagnostics.find((d) => d.ruleId === 'eyd-format-rupiah');
+  assert.equal(rpHit?.suggestion, 'Rp50.000');
+
+  // Defined acronym on first use should NOT be flagged
+  const cleanRes = analyzeChapterText({
+    chapterId: 'ch-2',
+    documentType: 'laporan',
+    plainText: 'Sistem Informasi Akademik (SIAKAD) telah aktif digunakan.',
+    references: [],
+  });
+  assert.equal(
+    cleanRes.diagnostics.some(
+      (d) => d.ruleId === 'cons-acronym-first-use' && d.matchedText === 'SIAKAD'
+    ),
+    false
+  );
+});
+
+test('RIS and Zotero CSL-JSON parsers and RIS export roundtrip accurately', () => {
+  const risSample = [
+    'TY  - JOUR',
+    'ID  - Pratama2025',
+    'TI  - Optimasi Penyimpanan Dokumen Lokal',
+    'AU  - Pratama, Budi',
+    'AU  - Sari, Dewi',
+    'PY  - 2025/04/12',
+    'JO  - Jurnal Sistem Informasi',
+    'VL  - 14',
+    'SP  - 22',
+    'EP  - 35',
+    'DO  - 10.1234/jsi.2025.04',
+    'ER  - ',
+  ].join('\n');
+
+  const fromRis = parseRISMultiple(risSample);
+  assert.equal(fromRis.length, 1);
+  assert.equal(fromRis[0].key, 'Pratama2025');
+  assert.equal(fromRis[0].year, '2025');
+  assert.equal(fromRis[0].pages, '22-35');
+
+  const exportedRis = exportReferencesToRIS(fromRis);
+  assert.equal(parseAnyReferenceFormat(exportedRis).length, 1);
+
+  const cslSample = JSON.stringify([
+    {
+      id: 'Wijaya2026',
+      type: 'paper-conference',
+      title: 'Evaluasi Tata Bahasa Otomatis',
+      author: [{ family: 'Wijaya', given: 'Rama' }],
+      issued: { 'date-parts': [[2026]] },
+      'container-title': 'Prosiding SNTI',
+      DOI: '10.5555/snti.2026.1',
+    },
+  ]);
+  const fromCsl = parseCSLJsonMultiple(cslSample);
+  assert.equal(fromCsl.length, 1);
+  assert.equal(fromCsl[0].key, 'Wijaya2026');
+  assert.equal(fromCsl[0].type, 'conference');
+  assert.equal(parseAnyReferenceFormat(cslSample)[0].authors, 'Wijaya, R.');
+});
+
+test('custom style pack import/activation and HTML audit report generator work cleanly', () => {
+  const active = getActiveCustomRules(
+    BUILTIN_STYLE_PACKS.map((p, idx) => (idx === 0 ? { ...p, enabled: true } : p))
+  );
+  assert.ok(active.length >= 3);
+
+  const importedPack = parseImportedStylePackJson(
+    JSON.stringify({
+      name: 'Panduan Prodi TI',
+      institution: 'Universitas Nusantara',
+      rules: [{ wrongTerm: 'hardware', preferredTerm: 'perangkat keras', reason: 'Padanan baku' }],
+    })
+  );
+  assert.ok(importedPack);
+  assert.equal(importedPack?.rules.length, 1);
+
+  const tplDoc = DOCUMENT_TEMPLATES[0].buildDocument();
+  tplDoc.comments = [
+    {
+      id: 'c1',
+      chapterId: tplDoc.chapters[0].id,
+      authorLabel: 'Dosen Pembimbing',
+      note: 'Perjelas abstrak',
+      resolved: true,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  const detection = detectDocumentFormat(tplDoc.chapters, tplDoc.metadata.title);
+  const reportData = buildDocumentAuditReportData(tplDoc, detection, [], active);
+  const html = renderAuditReportHtml(reportData);
+  assert.ok(html.includes('Laporan Audit Kualitas Dokumen'));
+  assert.ok(html.includes('Checklist Revisi: 1/1 selesai'));
 });
